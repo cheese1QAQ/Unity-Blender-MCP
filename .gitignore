@@ -1,0 +1,30 @@
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+.venv/
+.venv-win/
+.pytest_cache/
+.ruff_cache/
+*.egg-info/
+dist/
+build/
+*.spec.bak
+
+# Local runtime config & secrets
+host/config.toml
+host/logs/
+host/runtime/
+*.log
+
+# Relay secrets & binaries
+relay/.env
+relay/bin/
+relay/relay
+relay/relay.exe
+
+# OS / IDE
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/

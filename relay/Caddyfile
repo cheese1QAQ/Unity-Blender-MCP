@@ -1,0 +1,10 @@
+{$RELAY_DOMAIN} {
+    encode zstd gzip
+
+    reverse_proxy relay:8080 {
+        # Disable response buffering so MCP Streamable HTTP SSE streams immediately
+        flush_interval -1
+        header_up X-Forwarded-For {remote_host}
+        header_up X-Real-IP {remote_host}
+    }
+}

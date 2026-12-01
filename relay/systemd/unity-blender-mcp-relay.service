@@ -1,0 +1,21 @@
+[Unit]
+Description=Unity-Blender-MCP Public Relay Server
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=relay
+Group=relay
+WorkingDirectory=/opt/unity-blender-mcp-relay
+EnvironmentFile=/opt/unity-blender-mcp-relay/.env
+ExecStart=/opt/unity-blender-mcp-relay/relay
+Restart=always
+RestartSec=3
+LimitNOFILE=65536
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+
+[Install]
+WantedBy=multi-user.target

@@ -1,0 +1,86 @@
+# Unity-Blender-MCP Host Configuration Example
+# Copy to config.toml and customize for your Windows workstation.
+
+[server]
+# Local HTTP listen address (keep 127.0.0.1 when exposing via Cloudflare Tunnel or Relay)
+host = "127.0.0.1"
+port = 8765
+# Bearer token required in Authorization: Bearer <token> header
+bearer_token = "change-me-use-rotate-token-in-ui"
+# Runtime safety switches
+read_only = false
+paused = false
+# Maximum response body size in bytes for single MCP payload
+max_request_bytes = 20971520
+
+[security]
+# Virtual root aliases mapped to real host directories.
+# Agents can pass either "@project/Assets/..." or an absolute path inside an allowed root.
+# All paths are normalized with realpath() and strictly validated against these roots.
+[security.allowed_roots]
+project = "E:/ALCOM_PROJECT/SomeWorld"
+workspace = "C:/Users/rutaq/Projects/WorldCreator"
+
+[compute]
+# Path to Windows blender.exe (headless execution forces --background --factory-startup --python-exit-code 1 + stdin=DEVNULL)
+blender_exe = "E:/BLENDER/blender.exe"
+# Bounded concurrency pool for headless Blender CLI workers
+blender_max_concurrency = 2
+# Controlled Python interpreter for python_run_script / python_eval (empty = current interpreter)
+python_exe = ""
+# Toggle python_eval tool (can also be toggled live in Dear ImGui Settings)
+enable_python_eval = true
+# Default directory for async job logs and artifacts
+job_log_dir = "./logs/jobs"
+# Max concurrent non-Blender python jobs
+python_max_concurrency = 4
+
+[unity]
+# Local Unity MCP Streamable HTTP endpoint running inside Unity Editor
+mcp_url = "http://127.0.0.1:8081/mcp"
+# Windows Unity Editor.log path (supports %LOCALAPPDATA% expansion)
+editor_log_path = "%LOCALAPPDATA%/Unity/Editor/Editor.log"
+# Request timeout for individual Unity MCP RPC calls (seconds)
+rpc_timeout_sec = 25.0
+# Default wait timeout after Domain Reload or blocking Unity operation
+ready_timeout_sec = 180.0
+# Polling interval while waiting for Unity Editor to come back online
+ready_poll_interval_sec = 1.5
+
+[blender_live]
+# Optional passthrough to an interactive local Blender MCP server
+enabled = false
+mcp_url = "http://127.0.0.1:9876/mcp"
+timeout_sec = 30.0
+
+[tunnel]
+# Mode: "local" | "cloudflare" | "relay"
+mode = "local"
+
+[tunnel.cloudflare]
+# Path to cloudflared.exe (leave "cloudflared" if on PATH)
+executable = "cloudflared"
+# Named Tunnel token (leave empty to use Quick Tunnel --url http://127.0.0.1:<port>)
+token = ""
+# Optional fixed public hostname when using Named Tunnel (for UI copy button)
+public_url = ""
+
+[tunnel.relay]
+# Public WSS endpoint of your self-hosted relay server, e.g. "wss://mcp.example.com/ws/host"
+ws_url = ""
+# Public HTTPS MCP base URL shown in UI, e.g. "https://mcp.example.com/mcp"
+public_url = ""
+# Host authentication token matching RELAY_HOST_TOKEN on the relay server
+host_token = ""
+# Unique host identifier registered on the relay server
+host_id = "win-workstation-01"
+# Heartbeat interval in seconds
+heartbeat_sec = 15.0
+
+[ui]
+window_title = "Unity-Blender-MCP Monitor"
+window_width = 1360
+window_height = 860
+font_size = 16.0
+# Optional custom CJK font path (auto-detects Windows Microsoft YaHei / SimHei if empty)
+font_path = ""

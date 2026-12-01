@@ -1,0 +1,40 @@
+[build-system]
+requires = ["hatchling>=1.25.0"]
+build-backend = "hatchling.build"
+
+[project]
+name = "unity-blender-mcp-host"
+version = "0.1.0"
+description = "Windows local host for Unity-Blender-MCP: Dear ImGui monitor + Streamable HTTP MCP engine + Relay/Cloudflare tunnel client"
+requires-python = ">=3.12,<3.14"
+dependencies = [
+    "mcp>=1.8.0",
+    "starlette>=0.40.0",
+    "uvicorn>=0.32.0",
+    "httpx>=0.28.0",
+    "websockets>=13.0",
+    "Pillow>=11.0.0",
+    "pydantic>=2.10.0",
+    "tomli-w>=1.0.0",
+    "psutil>=6.0.0",
+    "numpy>=2.0.0",
+    "imgui-bundle>=1.6.0",
+]
+
+[project.scripts]
+unity-blender-mcp = "unity_blender_mcp.main:cli_main"
+
+[dependency-groups]
+dev = [
+    "pytest>=8.3.0",
+    "pytest-asyncio>=0.24.0",
+    "pyinstaller>=6.11.0",
+]
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/unity_blender_mcp"]
+
+[tool.pytest.ini_options]
+asyncio_mode = "auto"
+asyncio_default_fixture_loop_scope = "function"
+testpaths = ["tests"]
