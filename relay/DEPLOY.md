@@ -8,9 +8,32 @@
 
 ## 极速一键命令行部署（最推荐）
 
-支持两种模式（自动生成高强度 `RELAY_HOST_TOKEN` 与 `RELAY_CLIENT_TOKEN`、启动后自动探测 `/healthz`，并直接打印可复制到 Windows 宿主端 `config.toml` 的配置段）：
+支持三种模式（自动生成高强度 `RELAY_HOST_TOKEN` 与 `RELAY_CLIENT_TOKEN`、启动后自动探测 `/healthz`，并直接打印可复制到 Windows 宿主端 `config.toml` 的配置段）：
 
-### 模式 1：Docker + Caddy 自动 HTTPS（适合新 VPS，零配置证书）
+### 模式 1（1G 内存 VPS / 443 已被占用首选）：零 Docker / 零 Nginx / 零 Caddy，内置原生 HTTPS（`:8443`）
+
+Go Relay 二进制已内置 Let's Encrypt ACME 自动签发/续签（仅借用 80 端口做 HTTP-01 验证，**绝不碰 443**），常驻内存仅约 **12–18 MB**（`systemd` 内置 `GOMEMLIMIT=64MiB` 与 `MemoryMax=128M` 硬限制）：
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/cheese1QAQ/Unity-Blender-MCP/main/relay/scripts/deploy.sh \
+  | sudo bash -s -- install --mode systemd --domain mcp.example.com --listen :8443
+```
+
+> **若 80 和 443 均被占用**（或已通过 `acme.sh` / Cloudflare Origin 准备好证书文件），直接复用已有证书文件（支持证书续期后自动热加载，**不占 80 也不占 443**）：
+> ```bash
+> curl -fsSL https://raw.githubusercontent.com/cheese1QAQ/Unity-Blender-MCP/main/relay/scripts/deploy.sh \
+>   | sudo bash -s -- install --mode systemd --domain mcp.example.com --listen :8443 \
+>     --tls cert --tls-cert /etc/ssl/fullchain.pem --tls-key /etc/ssl/privkey.pem
+> ```
+
+### 模式 2：静态单二进制 + `systemd`（明文监听 `127.0.0.1:8080`，配合 VPS 已有 Nginx/Caddy）
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/cheese1QAQ/Unity-Blender-MCP/main/relay/scripts/deploy.sh \
+  | sudo bash -s -- install --mode systemd --tls none --listen 127.0.0.1:8080
+```
+
+### 模式 3：Docker + Caddy 自动 HTTPS（适合内存 ≥ 2G 且 443 空闲的 VPS）
 
 自动拉取 GitHub Actions 发布的多架构镜像 `ghcr.io/cheese1qaq/unity-blender-mcp-relay:latest`（支持 `amd64` / `arm64`，免本地编译）：
 
@@ -20,15 +43,6 @@ curl -fsSL https://raw.githubusercontent.com/cheese1QAQ/Unity-Blender-MCP/main/r
 ```
 
 > 若 VPS 上已有 Nginx / Caddy，可追加 `--no-caddy --port 8080`，只启动 `relay` 容器并监听 `127.0.0.1:8080`。
-
-### 模式 2：静态单二进制 + `systemd`（零 Docker 依赖，适合已有 Nginx/Caddy）
-
-自动识别 `amd64` / `arm64`，从 GitHub Releases 下载预编译静态 Go 二进制并校验 `SHA256SUMS.txt`：
-
-```bash
-curl -fsSL https://raw.githubusercontent.com/cheese1QAQ/Unity-Blender-MCP/main/relay/scripts/deploy.sh \
-  | sudo bash -s -- install --mode systemd --listen 127.0.0.1:8080
-```
 
 ### 日常一键运维命令（安装后自动注册 `ubmcp-relay`）
 

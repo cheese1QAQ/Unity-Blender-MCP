@@ -214,18 +214,23 @@ token = ""            # 留空使用临时 Quick Tunnel；填入 Token 使用固
 public_url = ""       # 使用 Named Tunnel 时可填写 "https://mcp.example.com/mcp"
 ```
 
-### 方案 B：自建 Go Relay 中继服务器（一键命令行部署 + 稳定固定域名 + 多机路由）
+### 方案 B：自建 Go Relay 中继服务器（一键命令行部署 + 12MB 超低内存 + 独立端口原生 HTTPS）
 
-适合拥有 Linux VPS（1C512M 即可）、追求稳定低延迟、可自定义速率限制或多台 Windows 工作站接入的场景。**VPS 无需 clone 仓库或安装 Go/Python**，一条命令即可完成部署：
+适合拥有 Linux VPS（1C512M/1G 内存即可）、追求稳定低延迟、可自定义速率限制或多台 Windows 工作站接入的场景。**VPS 无需 clone 仓库，无需装 Docker/Nginx/Caddy，也不与现有 443 服务冲突**：
 
 ```bash
-# 模式 1（推荐）：Docker + Caddy 自动申请 HTTPS（拉取多架构 GHCR 预构建镜像）
+# 推荐（1G VPS / 443 已被占用）：纯静态 Go 二进制 + 内置 Let's Encrypt 自动 HTTPS（监听 :8443，约 15 MB 内存）
+curl -fsSL https://raw.githubusercontent.com/cheese1QAQ/Unity-Blender-MCP/main/relay/scripts/deploy.sh \
+  | sudo bash -s -- install --mode systemd --domain mcp.example.com --listen :8443
+
+# 若 80 与 443 均被占用，复用已有 PEM 证书文件（支持续期热加载）
+curl -fsSL https://raw.githubusercontent.com/cheese1QAQ/Unity-Blender-MCP/main/relay/scripts/deploy.sh \
+  | sudo bash -s -- install --mode systemd --domain mcp.example.com --listen :8443 \
+    --tls cert --tls-cert /etc/ssl/fullchain.pem --tls-key /etc/ssl/privkey.pem
+
+# Docker + Caddy 自动 HTTPS（适合内存 ≥ 2G 且 443 空闲的新 VPS）
 curl -fsSL https://raw.githubusercontent.com/cheese1QAQ/Unity-Blender-MCP/main/relay/scripts/deploy.sh \
   | sudo bash -s -- install --mode docker --domain mcp.example.com
-
-# 模式 2：零 Docker 静态二进制 + systemd（配合 VPS 已有 Nginx/Caddy）
-curl -fsSL https://raw.githubusercontent.com/cheese1QAQ/Unity-Blender-MCP/main/relay/scripts/deploy.sh \
-  | sudo bash -s -- install --mode systemd --listen 127.0.0.1:8080
 ```
 
 脚本会自动生成随机密钥、完成 `/healthz` 验活并直接打印可粘贴的 Windows `config.toml` 配置段；后续可通过 `sudo ubmcp-relay status | logs | update | rotate-tokens | uninstall` 运维（详细步骤与 Nginx 反代示例见 [relay/DEPLOY.md](relay/DEPLOY.md)）。

@@ -1,13 +1,18 @@
 #!/usr/bin/env bash
 # Unity-Blender-MCP Public Relay Server — One-Line CLI Deploy & Ops Script
 #
-# Quick Install (Docker + Caddy Auto HTTPS):
+# 1. Low-Memory 1GB VPS, Port 443 Occupied (Zero Docker/Nginx/Caddy, Built-in HTTPS on :8443):
+#   curl -fsSL https://raw.githubusercontent.com/cheese1QAQ/Unity-Blender-MCP/main/relay/scripts/deploy.sh \
+#     | sudo bash -s -- install --mode systemd --domain mcp.example.com --listen :8443
+#
+# 2. Existing PEM Cert/Key Files (Zero Docker/Nginx/Caddy, does NOT touch port 80 or 443):
+#   curl -fsSL https://raw.githubusercontent.com/cheese1QAQ/Unity-Blender-MCP/main/relay/scripts/deploy.sh \
+#     | sudo bash -s -- install --mode systemd --domain mcp.example.com --listen :8443 \
+#       --tls cert --tls-cert /path/to/fullchain.pem --tls-key /path/to/privkey.pem
+#
+# 3. Docker + Caddy Auto HTTPS on 443:
 #   curl -fsSL https://raw.githubusercontent.com/cheese1QAQ/Unity-Blender-MCP/main/relay/scripts/deploy.sh \
 #     | sudo bash -s -- install --mode docker --domain mcp.example.com
-#
-# Quick Install (Standalone Static Binary + systemd, no Docker):
-#   curl -fsSL https://raw.githubusercontent.com/cheese1QAQ/Unity-Blender-MCP/main/relay/scripts/deploy.sh \
-#     | sudo bash -s -- install --mode systemd --listen 127.0.0.1:8080
 #
 # After installation, manage with:
 #   sudo ubmcp-relay status | logs | update | rotate-tokens | uninstall
@@ -23,12 +28,16 @@ MODE=""
 DOMAIN=""
 VERSION="latest"
 INSTALL_DIR="/opt/unity-blender-mcp-relay"
-LISTEN_ADDR=":8080"
+LISTEN_ADDR=""
 HOST_ID="win-workstation-01"
 HOST_TOKEN=""
 CLIENT_TOKEN=""
 NO_CADDY="0"
 DIRECT_PORT="8080"
+TLS_MODE=""
+TLS_CERT=""
+TLS_KEY=""
+ACME_HTTP_ADDR=":80"
 
 color() {
   local code="$1"; shift
@@ -52,37 +61,41 @@ Usage:
   deploy.sh [install|update|status|logs|rotate-tokens|uninstall] [options]
 
 Options:
-  --mode <docker|systemd>   Deployment mode (default: docker if --domain given, else systemd)
-  --domain <host>           Public domain for Caddy automatic HTTPS (e.g. mcp.example.com)
-  --version <latest|vX.Y.Z> Release tag / image tag to install (default: latest)
-  --dir <path>              Install directory (default: /opt/unity-blender-mcp-relay)
-  --listen <addr>           Relay listen address for systemd mode (default: 127.0.0.1:8080)
-  --port <port>             Host port when using --mode docker --no-caddy (default: 8080)
-  --no-caddy                Docker mode without Caddy reverse proxy (use your own Nginx/Caddy)
-  --host-id <id>            Default X-Host-Id (default: win-workstation-01)
-  --host-token <tok>        Custom RELAY_HOST_TOKEN (auto-generated if omitted)
-  --client-token <tok>      Custom RELAY_CLIENT_TOKEN (auto-generated if omitted)
-  -h, --help                Show this help message
+  --mode <systemd|docker>    Deployment mode (default: systemd — ~15 MB RAM, zero Docker)
+  --domain <host>            Public domain (e.g. mcp.example.com)
+  --listen <addr>            Relay listen addr (default: :8443 with native TLS, else 127.0.0.1:8080)
+  --tls <autocert|cert|none> Native TLS mode for systemd (default: autocert if --domain set, cert if --tls-cert set, else none)
+  --tls-cert <path>          PEM certificate chain path (for --tls cert; hot-reloads on renewal)
+  --tls-key <path>           PEM private key path (for --tls cert)
+  --acme-http <addr>         HTTP-01 challenge listen addr for autocert (default: :80)
+  --version <latest|vX.Y.Z>  Release tag / image tag (default: latest)
+  --dir <path>               Install directory (default: /opt/unity-blender-mcp-relay)
+  --port <port>              Host port when using --mode docker --no-caddy (default: 8080)
+  --no-caddy                 Docker mode without Caddy reverse proxy
+  --host-id <id>             Default X-Host-Id (default: win-workstation-01)
+  --host-token <tok>         Custom RELAY_HOST_TOKEN (auto-generated if omitted)
+  --client-token <tok>       Custom RELAY_CLIENT_TOKEN (auto-generated if omitted)
+  -h, --help                 Show this help message
 
 Examples:
-  # 1. Docker + Caddy Auto HTTPS (recommended on a fresh VPS)
+  # 1. 1GB VPS, port 443 occupied (Zero Docker/Nginx/Caddy, built-in HTTPS on :8443)
+  curl -fsSL https://raw.githubusercontent.com/cheese1QAQ/Unity-Blender-MCP/main/relay/scripts/deploy.sh \
+    | sudo bash -s -- install --mode systemd --domain mcp.example.com --listen :8443
+
+  # 2. Reuse existing PEM certificate (does NOT touch port 80 or 443)
+  curl -fsSL https://raw.githubusercontent.com/cheese1QAQ/Unity-Blender-MCP/main/relay/scripts/deploy.sh \
+    | sudo bash -s -- install --mode systemd --domain mcp.example.com --listen :8443 \
+      --tls cert --tls-cert /etc/ssl/fullchain.pem --tls-key /etc/ssl/privkey.pem
+
+  # 3. Docker + Caddy Auto HTTPS on 443
   curl -fsSL https://raw.githubusercontent.com/cheese1QAQ/Unity-Blender-MCP/main/relay/scripts/deploy.sh \
     | sudo bash -s -- install --mode docker --domain mcp.example.com
 
-  # 2. Standalone Go binary + systemd (zero Docker, put behind existing Nginx/Caddy)
-  curl -fsSL https://raw.githubusercontent.com/cheese1QAQ/Unity-Blender-MCP/main/relay/scripts/deploy.sh \
-    | sudo bash -s -- install --mode systemd --listen 127.0.0.1:8080
-
-  # 3. Day-2 Operations
-  sudo ubmcp-relay status
-  sudo ubmcp-relay logs
-  sudo ubmcp-relay update
-  sudo ubmcp-relay rotate-tokens
-  sudo ubmcp-relay uninstall
+  # 4. Day-2 Operations
+  sudo ubmcp-relay status | logs | update | rotate-tokens | uninstall
 EOF
 }
 
-# Parse subcommand if first arg doesn't start with -
 if [ $# -gt 0 ] && [[ "$1" != -* ]]; then
   case "$1" in
     install|update|status|logs|rotate-tokens|uninstall)
@@ -107,6 +120,10 @@ while [ $# -gt 0 ]; do
     --listen)       LISTEN_ADDR="${2:-}"; shift 2 ;;
     --port)         DIRECT_PORT="${2:-}"; shift 2 ;;
     --no-caddy)     NO_CADDY="1"; shift ;;
+    --tls)          TLS_MODE="${2:-}"; shift 2 ;;
+    --tls-cert)     TLS_CERT="${2:-}"; shift 2 ;;
+    --tls-key)      TLS_KEY="${2:-}"; shift 2 ;;
+    --acme-http)    ACME_HTTP_ADDR="${2:-}"; shift 2 ;;
     --host-id)      HOST_ID="${2:-}"; shift 2 ;;
     --host-token)   HOST_TOKEN="${2:-}"; shift 2 ;;
     --client-token) CLIENT_TOKEN="${2:-}"; shift 2 ;;
@@ -145,10 +162,6 @@ detect_existing_mode() {
     MODE="$(cat "${INSTALL_DIR}/.deploy_mode")"
   elif [ -f "${INSTALL_DIR}/docker-compose.yml" ]; then
     MODE="docker"
-  elif [ -f "/etc/systemd/system/unity-blender-mcp-relay.service" ]; then
-    MODE="systemd"
-  elif [ -n "$DOMAIN" ]; then
-    MODE="docker"
   else
     MODE="systemd"
   fi
@@ -159,9 +172,50 @@ load_existing_env() {
     # shellcheck disable=SC1091
     set -a; source "${INSTALL_DIR}/.env"; set +a
     DOMAIN="${DOMAIN:-${RELAY_DOMAIN:-}}"
+    LISTEN_ADDR="${LISTEN_ADDR:-${RELAY_LISTEN_ADDR:-}}"
     HOST_TOKEN="${HOST_TOKEN:-${RELAY_HOST_TOKEN:-}}"
     CLIENT_TOKEN="${CLIENT_TOKEN:-${RELAY_CLIENT_TOKEN:-}}"
     HOST_ID="${RELAY_DEFAULT_HOST_ID:-$HOST_ID}"
+    TLS_CERT="${TLS_CERT:-${RELAY_TLS_CERT:-}}"
+    TLS_KEY="${TLS_KEY:-${RELAY_TLS_KEY:-}}"
+    if [ -z "$TLS_MODE" ]; then
+      if [ -n "${RELAY_TLS_CERT:-}" ]; then
+        TLS_MODE="cert"
+      elif [ -n "${RELAY_AUTOCERT_DOMAIN:-}" ]; then
+        TLS_MODE="autocert"
+      fi
+    fi
+    ACME_HTTP_ADDR="${RELAY_AUTOCERT_HTTP_ADDR:-$ACME_HTTP_ADDR}"
+  fi
+}
+
+resolve_tls_defaults() {
+  if [ "$MODE" = "docker" ]; then
+    TLS_MODE="none"
+    LISTEN_ADDR=":8080"
+    return
+  fi
+  if [ -z "$TLS_MODE" ]; then
+    if [ -n "$TLS_CERT" ] || [ -n "$TLS_KEY" ]; then
+      TLS_MODE="cert"
+    elif [ -n "$DOMAIN" ]; then
+      TLS_MODE="autocert"
+    else
+      TLS_MODE="none"
+    fi
+  fi
+  if [ "$TLS_MODE" = "autocert" ] && [ -z "$DOMAIN" ]; then
+    die "--tls autocert requires --domain <mcp.example.com>."
+  fi
+  if [ "$TLS_MODE" = "cert" ] && { [ -z "$TLS_CERT" ] || [ -z "$TLS_KEY" ]; }; then
+    die "--tls cert requires both --tls-cert <path> and --tls-key <path>."
+  fi
+  if [ -z "$LISTEN_ADDR" ]; then
+    if [ "$TLS_MODE" = "none" ]; then
+      LISTEN_ADDR="127.0.0.1:8080"
+    else
+      LISTEN_ADDR=":8443"
+    fi
   fi
 }
 
@@ -182,7 +236,17 @@ resolve_latest_tag() {
 write_env_file() {
   local listen_val="$1"
   local image_tag="$2"
-  mkdir -p "${INSTALL_DIR}"
+  local autocert_domain=""
+  local cert_val=""
+  local key_val=""
+  if [ "$TLS_MODE" = "autocert" ]; then
+    autocert_domain="$DOMAIN"
+  elif [ "$TLS_MODE" = "cert" ]; then
+    cert_val="$TLS_CERT"
+    key_val="$TLS_KEY"
+  fi
+
+  mkdir -p "${INSTALL_DIR}" "${INSTALL_DIR}/certs"
   umask 077
   cat > "${INSTALL_DIR}/.env" <<EOF
 # Managed by ubmcp-relay (Unity-Blender-MCP Relay)
@@ -192,6 +256,11 @@ RELAY_LISTEN_ADDR=${listen_val}
 RELAY_HOST_TOKEN=${HOST_TOKEN}
 RELAY_CLIENT_TOKEN=${CLIENT_TOKEN}
 RELAY_DEFAULT_HOST_ID=${HOST_ID}
+RELAY_AUTOCERT_DOMAIN=${autocert_domain}
+RELAY_AUTOCERT_CACHE_DIR=${INSTALL_DIR}/certs
+RELAY_AUTOCERT_HTTP_ADDR=${ACME_HTTP_ADDR}
+RELAY_TLS_CERT=${cert_val}
+RELAY_TLS_KEY=${key_val}
 RELAY_MAX_BODY_BYTES=20971520
 RELAY_RATE_LIMIT_RPS=20
 RELAY_RATE_LIMIT_BURST=40
@@ -214,15 +283,25 @@ save_self_cli() {
   fi
 }
 
+extract_port() {
+  local addr="$1"
+  echo "${addr##*:}"
+}
+
 print_windows_snippet() {
-  local ws_url pub_url
-  if [ -n "$DOMAIN" ]; then
-    ws_url="wss://${DOMAIN}/ws/host"
-    pub_url="https://${DOMAIN}/mcp"
-  else
-    ws_url="wss://<your-domain>/ws/host"
-    pub_url="https://<your-domain>/mcp"
+  local host_part port_suffix ws_url pub_url
+  host_part="${DOMAIN:-<your-domain>}"
+  port_suffix=""
+  if [ "$MODE" = "systemd" ] && [ "$TLS_MODE" != "none" ]; then
+    local p
+    p="$(extract_port "$LISTEN_ADDR")"
+    if [ -n "$p" ] && [ "$p" != "443" ]; then
+      port_suffix=":${p}"
+    fi
   fi
+  ws_url="wss://${host_part}${port_suffix}/ws/host"
+  pub_url="https://${host_part}${port_suffix}/mcp"
+
   echo ""
   ok "Relay Server is ready! Paste this into Windows host/config.toml (or Dear ImGui Settings):"
   cat <<EOF
@@ -242,8 +321,14 @@ heartbeat_sec = 15.0
 ------------------------------------------------------------
 Remote MCP Client URL:   ${pub_url}
 Authorization Header:    Bearer ${CLIENT_TOKEN}
+Health Check:            https://${host_part}${port_suffix}/healthz
 Day-2 Ops Command:       sudo ubmcp-relay status | logs | update | rotate-tokens
 EOF
+  if [ "$MODE" = "systemd" ] && [ "$TLS_MODE" = "autocert" ]; then
+    local p
+    p="$(extract_port "$LISTEN_ADDR")"
+    warn "Ensure firewall / cloud security group allows TCP 80 (ACME cert) and TCP ${p} (HTTPS/WSS), and DNS A record for ${DOMAIN} points to this VPS."
+  fi
 }
 
 ensure_docker() {
@@ -366,7 +451,7 @@ install_systemd_mode() {
     warn "SHA256SUMS.txt not found for ${tag}; skipping checksum check."
   fi
 
-  mkdir -p "${INSTALL_DIR}"
+  mkdir -p "${INSTALL_DIR}" "${INSTALL_DIR}/certs"
   tar -xzf "${tmpdir}/${tarball}" -C "${tmpdir}"
   install -m 0755 "${tmpdir}/relay" "${INSTALL_DIR}/relay"
 
@@ -374,14 +459,11 @@ install_systemd_mode() {
     useradd --system --no-create-home --shell /usr/sbin/nologin relay
   fi
 
-  local listen_val="${LISTEN_ADDR}"
-  if [ "$listen_val" = ":8080" ] && [ -z "$DOMAIN" ]; then
-    listen_val="127.0.0.1:8080"
-  fi
-  write_env_file "$listen_val" "${tag#v}"
+  write_env_file "${LISTEN_ADDR}" "${tag#v}"
   echo "systemd" > "${INSTALL_DIR}/.deploy_mode"
   chown -R relay:relay "${INSTALL_DIR}"
   chmod 600 "${INSTALL_DIR}/.env"
+  chmod 700 "${INSTALL_DIR}/certs"
 
   cat > /etc/systemd/system/unity-blender-mcp-relay.service <<EOF
 [Unit]
@@ -394,14 +476,19 @@ Type=simple
 User=relay
 Group=relay
 WorkingDirectory=${INSTALL_DIR}
+Environment="GOMEMLIMIT=64MiB"
 EnvironmentFile=${INSTALL_DIR}/.env
 ExecStart=${INSTALL_DIR}/relay
 Restart=always
 RestartSec=3
 LimitNOFILE=65536
+MemoryMax=128M
+AmbientCapabilities=CAP_NET_BIND_SERVICE
+CapabilityBoundingSet=CAP_NET_BIND_SERVICE
 NoNewPrivileges=true
 ProtectSystem=strict
 ProtectHome=true
+ReadWritePaths=${INSTALL_DIR}/certs
 
 [Install]
 WantedBy=multi-user.target
@@ -412,16 +499,24 @@ EOF
   systemctl restart unity-blender-mcp-relay
   sleep 1
 
-  local probe_addr="${listen_val}"
-  [[ "$probe_addr" == :* ]] && probe_addr="127.0.0.1${probe_addr}"
-  info "Probing http://${probe_addr}/healthz ..."
-  curl -fsS "http://${probe_addr}/healthz" && echo "" || warn "Service still starting; run 'sudo ubmcp-relay logs'."
+  if [ "$TLS_MODE" = "none" ]; then
+    local probe_addr="${LISTEN_ADDR}"
+    [[ "$probe_addr" == :* ]] && probe_addr="127.0.0.1${probe_addr}"
+    info "Probing http://${probe_addr}/healthz ..."
+    curl -fsS "http://${probe_addr}/healthz" && echo "" || warn "Service still starting; run 'sudo ubmcp-relay logs'."
+  else
+    local p
+    p="$(extract_port "$LISTEN_ADDR")"
+    info "Probing https://${DOMAIN}:${p}/healthz (first ACME cert issuance may take ~5s)..."
+    curl -fsS --max-time 15 "https://${DOMAIN}:${p}/healthz" && echo "" || warn "HTTPS probe did not succeed yet (check DNS A record & firewall for TCP 80 + ${p}, or run 'sudo ubmcp-relay logs')."
+  fi
 }
 
 cmd_install_or_update() {
   require_root
   load_existing_env
   detect_existing_mode
+  resolve_tls_defaults
 
   if [ -z "$HOST_TOKEN" ]; then
     HOST_TOKEN="$(gen_token)"
@@ -430,13 +525,13 @@ cmd_install_or_update() {
     CLIENT_TOKEN="$(gen_token)"
   fi
 
-  info "Running '${CMD}' in mode=${MODE} dir=${INSTALL_DIR} version=${VERSION}"
+  info "Running '${CMD}' in mode=${MODE} tls=${TLS_MODE} listen=${LISTEN_ADDR} dir=${INSTALL_DIR} version=${VERSION}"
   if [ "$MODE" = "docker" ]; then
     install_docker_mode
   elif [ "$MODE" = "systemd" ]; then
     install_systemd_mode
   else
-    die "Invalid --mode '${MODE}'. Expected 'docker' or 'systemd'."
+    die "Invalid --mode '${MODE}'. Expected 'systemd' or 'docker'."
   fi
 
   save_self_cli
@@ -445,15 +540,21 @@ cmd_install_or_update() {
 
 cmd_status() {
   detect_existing_mode
+  load_existing_env
   if [ "$MODE" = "docker" ]; then
     (cd "${INSTALL_DIR}" && docker compose ps)
     docker exec unity-blender-mcp-relay wget -qO- http://127.0.0.1:8080/healthz 2>/dev/null && echo "" || true
   else
     systemctl status unity-blender-mcp-relay --no-pager || true
-    load_existing_env
-    local probe_addr="${RELAY_LISTEN_ADDR:-127.0.0.1:8080}"
-    [[ "$probe_addr" == :* ]] && probe_addr="127.0.0.1${probe_addr}"
-    curl -fsS "http://${probe_addr}/healthz" && echo "" || true
+    local p
+    p="$(extract_port "${RELAY_LISTEN_ADDR:-127.0.0.1:8080}")"
+    if [ -n "${RELAY_AUTOCERT_DOMAIN:-}" ] || [ -n "${RELAY_TLS_CERT:-}" ]; then
+      curl -fsS --max-time 5 "https://${RELAY_DOMAIN}:${p}/healthz" && echo "" || true
+    else
+      local probe_addr="${RELAY_LISTEN_ADDR:-127.0.0.1:8080}"
+      [[ "$probe_addr" == :* ]] && probe_addr="127.0.0.1${probe_addr}"
+      curl -fsS --max-time 5 "http://${probe_addr}/healthz" && echo "" || true
+    fi
   fi
 }
 
@@ -470,6 +571,7 @@ cmd_rotate_tokens() {
   require_root
   load_existing_env
   detect_existing_mode
+  resolve_tls_defaults
   HOST_TOKEN="$(gen_token)"
   CLIENT_TOKEN="$(gen_token)"
   info "Rotating RELAY_HOST_TOKEN and RELAY_CLIENT_TOKEN..."
@@ -477,7 +579,7 @@ cmd_rotate_tokens() {
     write_env_file ":8080" "${VERSION#v}"
     (cd "${INSTALL_DIR}" && docker compose up -d --force-recreate relay)
   else
-    write_env_file "${RELAY_LISTEN_ADDR:-127.0.0.1:8080}" "${VERSION#v}"
+    write_env_file "${LISTEN_ADDR}" "${VERSION#v}"
     chown relay:relay "${INSTALL_DIR}/.env"
     systemctl restart unity-blender-mcp-relay
   fi

@@ -8,14 +8,19 @@ Type=simple
 User=relay
 Group=relay
 WorkingDirectory=/opt/unity-blender-mcp-relay
+Environment="GOMEMLIMIT=64MiB"
 EnvironmentFile=/opt/unity-blender-mcp-relay/.env
 ExecStart=/opt/unity-blender-mcp-relay/relay
 Restart=always
 RestartSec=3
 LimitNOFILE=65536
+MemoryMax=128M
+AmbientCapabilities=CAP_NET_BIND_SERVICE
+CapabilityBoundingSet=CAP_NET_BIND_SERVICE
 NoNewPrivileges=true
 ProtectSystem=strict
 ProtectHome=true
+ReadWritePaths=/opt/unity-blender-mcp-relay/certs
 
 [Install]
 WantedBy=multi-user.target

@@ -7,28 +7,38 @@ import (
 )
 
 type Config struct {
-	ListenAddr     string
-	HostToken      string
-	ClientToken    string
-	DefaultHostID  string
-	MaxBodyBytes   int64
-	RateLimitRPS   float64
-	RateLimitBurst int
-	HeartbeatEvery time.Duration
-	RequestTimeout time.Duration
+	ListenAddr       string
+	HostToken        string
+	ClientToken      string
+	DefaultHostID    string
+	MaxBodyBytes     int64
+	RateLimitRPS     float64
+	RateLimitBurst   int
+	HeartbeatEvery   time.Duration
+	RequestTimeout   time.Duration
+	TLSCertFile      string
+	TLSKeyFile       string
+	AutoCertDomain   string
+	AutoCertCacheDir string
+	AutoCertHTTPAddr string
 }
 
 func Load() Config {
 	return Config{
-		ListenAddr:     envStr("RELAY_LISTEN_ADDR", ":8080"),
-		HostToken:      envStr("RELAY_HOST_TOKEN", ""),
-		ClientToken:    envStr("RELAY_CLIENT_TOKEN", ""),
-		DefaultHostID:  envStr("RELAY_DEFAULT_HOST_ID", ""),
-		MaxBodyBytes:   envInt64("RELAY_MAX_BODY_BYTES", 20*1024*1024),
-		RateLimitRPS:   envFloat("RELAY_RATE_LIMIT_RPS", 20.0),
-		RateLimitBurst: envInt("RELAY_RATE_LIMIT_BURST", 40),
-		HeartbeatEvery: time.Duration(envInt("RELAY_HEARTBEAT_SEC", 15)) * time.Second,
-		RequestTimeout: time.Duration(envInt("RELAY_REQUEST_TIMEOUT_SEC", 300)) * time.Second,
+		ListenAddr:       envStr("RELAY_LISTEN_ADDR", ":8080"),
+		HostToken:        envStr("RELAY_HOST_TOKEN", ""),
+		ClientToken:      envStr("RELAY_CLIENT_TOKEN", ""),
+		DefaultHostID:    envStr("RELAY_DEFAULT_HOST_ID", ""),
+		MaxBodyBytes:     envInt64("RELAY_MAX_BODY_BYTES", 20*1024*1024),
+		RateLimitRPS:     envFloat("RELAY_RATE_LIMIT_RPS", 20.0),
+		RateLimitBurst:   envInt("RELAY_RATE_LIMIT_BURST", 40),
+		HeartbeatEvery:   time.Duration(envInt("RELAY_HEARTBEAT_SEC", 15)) * time.Second,
+		RequestTimeout:   time.Duration(envInt("RELAY_REQUEST_TIMEOUT_SEC", 300)) * time.Second,
+		TLSCertFile:      envStr("RELAY_TLS_CERT", ""),
+		TLSKeyFile:       envStr("RELAY_TLS_KEY", ""),
+		AutoCertDomain:   envStr("RELAY_AUTOCERT_DOMAIN", ""),
+		AutoCertCacheDir: envStr("RELAY_AUTOCERT_CACHE_DIR", "./certs"),
+		AutoCertHTTPAddr: envStr("RELAY_AUTOCERT_HTTP_ADDR", ":80"),
 	}
 }
 
