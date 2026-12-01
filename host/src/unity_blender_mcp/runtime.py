@@ -15,6 +15,7 @@ import uvicorn
 from .config import AppConfig, ConfigManager, generate_token
 from .mcp_server import MCPHostEngine
 from .state import RuntimeState
+from .updater import AppUpdater
 
 
 class HostRuntime:
@@ -35,7 +36,9 @@ class HostRuntime:
         self._uvicorn_server: uvicorn.Server | None = None
         self._stop_event = threading.Event()
         self._ready_event = threading.Event()
+        self.ui_exit_requested = threading.Event()
         self._tunnel_controller: Any = None  # Attached dynamically (Cloudflare / Relay)
+        self.updater = AppUpdater(self.state, request_app_exit=self.ui_exit_requested.set)
         self._last_tunnel_sig: str = self._tunnel_signature(config_manager.get())
         self.config_manager.add_listener(self._on_config_changed)
 
@@ -116,6 +119,7 @@ class HostRuntime:
         bg_tasks = [
             asyncio.create_task(self._health_watcher(), name="health-watcher"),
             asyncio.create_task(self._metrics_sampler(), name="metrics-sampler"),
+            asyncio.create_task(self._startup_update_check(), name="startup-update-check"),
         ]
 
         self._ready_event.set()
@@ -154,6 +158,15 @@ class HostRuntime:
             except Exception:
                 pass
             await asyncio.sleep(10.0)
+
+    async def _startup_update_check(self) -> None:
+        """Silently check GitHub Releases once shortly after startup."""
+        await asyncio.sleep(3.0)
+        if not self._stop_event.is_set():
+            try:
+                await self.updater.check_for_updates()
+            except Exception:
+                pass
 
     async def _metrics_sampler(self) -> None:
         while not self._stop_event.is_set():
@@ -202,6 +215,15 @@ class HostRuntime:
     def trigger_restart_tunnel(self) -> None:
         if self._tunnel_controller is not None:
             self._submit(self._tunnel_controller.restart())
+
+    def trigger_check_update(self) -> None:
+        self._submit(self.updater.check_for_updates())
+
+    def trigger_download_and_install(self) -> None:
+        self._submit(self.updater.download_and_install())
+
+    def open_release_page(self) -> None:
+        self.updater.open_release_page()
 
     def get_effective_mcp_url(self) -> str:
         snap = self.state.snapshot()

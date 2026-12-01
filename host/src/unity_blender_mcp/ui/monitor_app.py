@@ -493,6 +493,7 @@ class MonitorApp:
         imgui.pop_style_color(1)
 
         self._render_footer(snap)
+        self._render_updater_popup(snap)
 
     # -------------------- Top Header & Pixel Nav --------------------
     def _render_top_header(self, snap: StateSnapshot) -> None:
@@ -510,6 +511,24 @@ class MonitorApp:
         imgui.set_cursor_screen_pos(imgui.ImVec2(start.x + 51.0, start.y + 27.0))
         pushed_s = self._push_font(self.font_small)
         imgui.text_colored(COL_MUTED, f"3D WORKBENCH HOST v{__version__}")
+
+        # Show clickable pixel badge right next to version when a newer GitHub Release is available
+        up = snap.updater
+        if up.status in ("available", "downloading", "verifying", "extracting", "restarting"):
+            imgui.same_line(0.0, 10.0)
+            if up.status == "available":
+                badge_txt = f"↑ 新版 {up.latest_version}"
+            elif up.status == "downloading":
+                badge_txt = f"下载中 {int(up.progress * 100)}%"
+            elif up.status == "restarting":
+                badge_txt = "正在重启更新..."
+            else:
+                badge_txt = "正在处理更新..."
+            imgui.push_style_color(imgui.Col_.button.value, imgui.ImVec4(0.12, 0.30, 0.22, 1.0))
+            imgui.push_style_color(imgui.Col_.border.value, COL_RELAY_MINT)
+            if imgui.small_button(f"{badge_txt}##hdr_upd"):
+                imgui.open_popup("##popup_updater")
+            imgui.pop_style_color(2)
         if pushed_s:
             imgui.pop_font()
 
@@ -1067,9 +1086,13 @@ class MonitorApp:
             imgui.same_line()
             imgui.text_colored(COL_RELAY_MINT, f"   >> {self._toast_msg}")
 
-        right_w = 196.0
+        right_w = 282.0
         win_w = imgui.get_window_width()
         imgui.same_line(max(420.0, win_w - right_w - 20.0))
+        if imgui.small_button("检查更新"):
+            self.runtime.trigger_check_update()
+            imgui.open_popup("##popup_updater")
+        imgui.same_line()
         if imgui.small_button("复制 Token"):
             tok = self.runtime.config_manager.get().server.bearer_token
             imgui.set_clipboard_text(tok)
@@ -1082,6 +1105,77 @@ class MonitorApp:
             self._toast("已轮换并复制新 Token")
         if ps:
             imgui.pop_font()
+
+    def _render_updater_popup(self, snap: StateSnapshot) -> None:
+        up = snap.updater
+        imgui.set_next_window_size(imgui.ImVec2(520.0, 0.0), imgui.Cond_.appearing.value)
+        if imgui.begin_popup("##popup_updater"):
+            imgui.text_colored(COL_RELAY_MINT, "软件在线更新 // GitHub Releases")
+            imgui.separator()
+            imgui.text(f"当前版本: v{up.current_version or __version__}")
+            if up.latest_version:
+                imgui.same_line(0.0, 20.0)
+                imgui.text_colored(
+                    COL_LED_GREEN if up.status == "available" else COL_MUTED,
+                    f"最新版本: {up.latest_version}",
+                )
+
+            status_map = {
+                "idle": "点击下方按钮检查 GitHub 最新版本。",
+                "checking": "正在连接 GitHub Releases 检查更新...",
+                "up_to_date": "当前已是最新版本！",
+                "available": "发现新版本，支持一键下载校验并自动替换重启（保留 config.toml 与日志）。",
+                "downloading": f"正在下载更新包... {up.downloaded_mb:.1f} / {up.total_mb:.1f} MB ({int(up.progress * 100)}%)",
+                "verifying": "正在校验 SHA256SUMS.txt 完整性...",
+                "extracting": "正在解压更新包...",
+                "restarting": "更新已就绪，正在退出并启动新版本...",
+                "ready_manual": "更新包已下载校验完成。",
+                "error": "更新检查或下载出现异常。",
+            }
+            imgui.text_colored(
+                COL_LED_RED if up.status == "error" else (COL_LED_AMBER if up.status in ("downloading", "verifying", "extracting", "checking") else COL_TEXT),
+                status_map.get(up.status, up.status),
+            )
+
+            if up.status in ("downloading", "verifying", "extracting", "restarting"):
+                imgui.progress_bar(up.progress, imgui.ImVec2(-1.0, 18.0), f"{int(up.progress * 100)}%")
+
+            if up.error:
+                imgui.text_wrapped(up.error)
+
+            if up.release_notes:
+                imgui.separator()
+                imgui.text_colored(COL_MUTED, "更新说明:")
+                if imgui.begin_child("##upd_notes", imgui.ImVec2(0.0, 110.0), imgui.ChildFlags_.borders.value):
+                    ps = self._push_font(self.font_small)
+                    imgui.text_wrapped(up.release_notes)
+                    if ps:
+                        imgui.pop_font()
+                imgui.end_child()
+
+            imgui.separator()
+            busy = up.status in ("checking", "downloading", "verifying", "extracting", "restarting")
+            if up.status == "available" and up.has_asset and not busy:
+                imgui.push_style_color(imgui.Col_.button.value, imgui.ImVec4(0.14, 0.34, 0.25, 1.0))
+                imgui.push_style_color(imgui.Col_.border.value, COL_RELAY_MINT)
+                btn_txt = "立即下载并更新重启" if up.can_self_update else "下载并校验更新包"
+                if imgui.button(btn_txt):
+                    self.runtime.trigger_download_and_install()
+                imgui.pop_style_color(2)
+                imgui.same_line()
+
+            if not busy:
+                if imgui.button("重新检查"):
+                    self.runtime.trigger_check_update()
+                imgui.same_line()
+
+            if imgui.button("打开发布页"):
+                self.runtime.open_release_page()
+            imgui.same_line()
+            if imgui.button("关闭"):
+                imgui.close_current_popup()
+
+            imgui.end_popup()
 
     # -------------------- Tab 2: Jobs & Pipeline --------------------
     def _render_jobs_tab(self, snap: StateSnapshot) -> None:
@@ -1459,9 +1553,15 @@ def run_monitor_ui(runtime: HostRuntime) -> None:
     )
     runner_params.fps_idling.enable_idling = False
 
+    def _gui_loop() -> None:
+        if runtime.ui_exit_requested.is_set():
+            runner_params.app_shall_exit = True
+            return
+        app.render_frame()
+
     runner_params.callbacks.load_additional_fonts = lambda: _configure_pixel_fonts(app, cfg)
     runner_params.callbacks.post_init = lambda: _apply_windows_window_icon(cfg.ui.window_title)
-    runner_params.callbacks.show_gui = app.render_frame
+    runner_params.callbacks.show_gui = _gui_loop
 
     addons = immapp.AddOnsParams()
     immapp.run(runner_params=runner_params, add_ons_params=addons)

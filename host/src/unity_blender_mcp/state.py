@@ -88,6 +88,21 @@ class BlenderPoolSnapshot:
 
 
 @dataclass
+class UpdaterSnapshot:
+    current_version: str = ""
+    latest_version: str = ""
+    status: str = "idle"  # "idle" | "checking" | "up_to_date" | "available" | "downloading" | "verifying" | "extracting" | "restarting" | "ready_manual" | "error"
+    progress: float = 0.0
+    downloaded_mb: float = 0.0
+    total_mb: float = 0.0
+    release_notes: str = ""
+    release_url: str = ""
+    has_asset: bool = False
+    can_self_update: bool = False
+    error: str = ""
+
+
+@dataclass
 class MetricPoint:
     timestamp: float
     rtt_ms: float
@@ -105,6 +120,7 @@ class StateSnapshot:
     tunnel: TunnelSnapshot
     unity: UnitySnapshot
     blender: BlenderPoolSnapshot
+    updater: UpdaterSnapshot
     jobs: list[JobSnapshot]
     audit_logs: list[AuditEntry]
     metrics: list[MetricPoint]
@@ -124,6 +140,7 @@ class RuntimeState:
         self._tunnel = TunnelSnapshot()
         self._unity = UnitySnapshot()
         self._blender = BlenderPoolSnapshot()
+        self._updater = UpdaterSnapshot()
 
         self._jobs: dict[str, JobSnapshot] = {}
         self._job_log_deques: dict[str, deque[str]] = {}
@@ -263,6 +280,46 @@ class RuntimeState:
                 self._blender.live_status = live_status
             if live_scene is not None:
                 self._blender.live_scene = live_scene
+
+    # --- Updater ---
+    def update_updater(
+        self,
+        *,
+        current_version: str | None = None,
+        latest_version: str | None = None,
+        status: str | None = None,
+        progress: float | None = None,
+        downloaded_mb: float | None = None,
+        total_mb: float | None = None,
+        release_notes: str | None = None,
+        release_url: str | None = None,
+        has_asset: bool | None = None,
+        can_self_update: bool | None = None,
+        error: str | None = None,
+    ) -> None:
+        with self._lock:
+            if current_version is not None:
+                self._updater.current_version = current_version
+            if latest_version is not None:
+                self._updater.latest_version = latest_version
+            if status is not None:
+                self._updater.status = status
+            if progress is not None:
+                self._updater.progress = progress
+            if downloaded_mb is not None:
+                self._updater.downloaded_mb = downloaded_mb
+            if total_mb is not None:
+                self._updater.total_mb = total_mb
+            if release_notes is not None:
+                self._updater.release_notes = release_notes
+            if release_url is not None:
+                self._updater.release_url = release_url
+            if has_asset is not None:
+                self._updater.has_asset = has_asset
+            if can_self_update is not None:
+                self._updater.can_self_update = can_self_update
+            if error is not None:
+                self._updater.error = error
 
     # --- Jobs ---
     def upsert_job(self, job: JobSnapshot) -> None:
@@ -414,6 +471,19 @@ class RuntimeState:
                     live_enabled=self._blender.live_enabled,
                     live_status=self._blender.live_status,
                     live_scene=self._blender.live_scene,
+                ),
+                updater=UpdaterSnapshot(
+                    current_version=self._updater.current_version,
+                    latest_version=self._updater.latest_version,
+                    status=self._updater.status,
+                    progress=self._updater.progress,
+                    downloaded_mb=self._updater.downloaded_mb,
+                    total_mb=self._updater.total_mb,
+                    release_notes=self._updater.release_notes,
+                    release_url=self._updater.release_url,
+                    has_asset=self._updater.has_asset,
+                    can_self_update=self._updater.can_self_update,
+                    error=self._updater.error,
                 ),
                 jobs=jobs,
                 audit_logs=list(self._audit_logs),
