@@ -102,9 +102,9 @@ class TunnelConfig(BaseModel):
 
 class UIConfig(BaseModel):
     window_title: str = "Unity-Blender-MCP Monitor"
-    window_width: int = Field(default=1360, ge=800, le=3840)
-    window_height: int = Field(default=860, ge=600, le=2160)
-    font_size: float = Field(default=16.0, ge=10.0, le=36.0)
+    window_width: int = Field(default=1160, ge=800, le=3840)
+    window_height: int = Field(default=720, ge=560, le=2160)
+    font_size: float = Field(default=15.0, ge=12.0, le=36.0)
     font_path: str = ""
 
 

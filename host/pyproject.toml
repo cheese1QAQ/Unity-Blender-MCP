@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "unity-blender-mcp-host"
-version = "0.1.0"
+version = "0.1.2"
 description = "Windows local host for Unity-Blender-MCP: Dear ImGui monitor + Streamable HTTP MCP engine + Relay/Cloudflare tunnel client"
 requires-python = ">=3.12,<3.14"
 dependencies = [
@@ -17,7 +17,6 @@ dependencies = [
     "pydantic>=2.10.0",
     "tomli-w>=1.0.0",
     "psutil>=6.0.0",
-    "numpy>=2.0.0",
     "imgui-bundle>=1.6.0",
 ]
 

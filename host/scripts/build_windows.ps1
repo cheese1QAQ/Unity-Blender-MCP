@@ -49,6 +49,7 @@ try {
         "--clean",
         "--name", "Unity-Blender-MCP",
         "--windowed",
+        "--collect-data", "unity_blender_mcp",
         "--collect-data", "imgui_bundle",
         "--collect-binaries", "imgui_bundle",
         "--hidden-import", "imgui_bundle",
