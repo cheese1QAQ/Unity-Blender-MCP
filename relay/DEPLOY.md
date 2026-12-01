@@ -6,53 +6,49 @@
 
 ---
 
-## 极速一键命令行部署（最推荐）
+## 极速一键命令行部署（最推荐，全中文交互式向导）
 
-支持三种模式（自动生成高强度 `RELAY_HOST_TOKEN` 与 `RELAY_CLIENT_TOKEN`、启动后自动探测 `/healthz`，并直接打印可复制到 Windows 宿主端 `config.toml` 的配置段）：
-
-### 模式 1（1G 内存 VPS / 443 已被占用首选）：零 Docker / 零 Nginx / 零 Caddy，内置原生 HTTPS（`:8443`）
-
-Go Relay 二进制已内置 Let's Encrypt ACME 自动签发/续签（仅借用 80 端口做 HTTP-01 验证，**绝不碰 443**），常驻内存仅约 **12–18 MB**（`systemd` 内置 `GOMEMLIMIT=64MiB` 与 `MemoryMax=128M` 硬限制）：
+**不需要记任何参数！** 脚本会自动通过 `/dev/tty` 开启全中文对话向导，依次引导填写（或回车采用默认值）：部署模式、域名、TLS 模式（内置自动签发 / 已有证书 / 明文）、监听端口、Host/Client Token、限流/体积上限/心跳/超时及内存限制，确认清单后再执行安装：
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/cheese1QAQ/Unity-Blender-MCP/main/relay/scripts/deploy.sh \
-  | sudo bash -s -- install --mode systemd --domain mcp.example.com --listen :8443
+curl -fsSL https://raw.githubusercontent.com/cheese1QAQ/Unity-Blender-MCP/main/relay/scripts/deploy.sh | sudo bash
 ```
 
-> **若 80 和 443 均被占用**（或已通过 `acme.sh` / Cloudflare Origin 准备好证书文件），直接复用已有证书文件（支持证书续期后自动热加载，**不占 80 也不占 443**）：
-> ```bash
-> curl -fsSL https://raw.githubusercontent.com/cheese1QAQ/Unity-Blender-MCP/main/relay/scripts/deploy.sh \
->   | sudo bash -s -- install --mode systemd --domain mcp.example.com --listen :8443 \
->     --tls cert --tls-cert /etc/ssl/fullchain.pem --tls-key /etc/ssl/privkey.pem
-> ```
+> **Cloudflare 小黄云（Proxy）说明**：
+> - **默认推荐关闭小黄云（灰云 / DNS Only）**：配合 `autocert` 模式可稳定自动签发/续签 Let's Encrypt 证书，直连延迟更低、不受 Cloudflare 免费版 100s 请求超时限制，且任意端口均可用。
+> - **如需开启小黄云隐藏 VPS 真实 IP**：监听端口须选 Cloudflare 支持的 HTTPS 端口之一（默认 `:8443` 即可，或 `2053 / 2083 / 2087 / 2096`），TLS 模式选 `cert` 并填入 Cloudflare 免费的 **15 年 Origin 源服务器证书**，Cloudflare SSL/TLS 加密模式选 **Full (Strict)**（且无需占用 VPS 80 端口）。
 
-### 模式 2：静态单二进制 + `systemd`（明文监听 `127.0.0.1:8080`，配合 VPS 已有 Nginx/Caddy）
+### 日常运维与随时交互式修改配置（安装后自动注册 `ubmcp-relay`）
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/cheese1QAQ/Unity-Blender-MCP/main/relay/scripts/deploy.sh \
-  | sudo bash -s -- install --mode systemd --tls none --listen 127.0.0.1:8080
+sudo ubmcp-relay                # 打开交互式中文管理菜单
+sudo ubmcp-relay config         # 交互式修改任意配置（域名/端口/证书/Token/限流/内存上限）并自动重启生效
+sudo ubmcp-relay show-config    # 重新打印可直接粘贴到 Windows 端的 config.toml 配置段
+sudo ubmcp-relay status         # 查看运行状态与 /healthz
+sudo ubmcp-relay logs           # 实时日志
+sudo ubmcp-relay update         # 平滑升级到最新版本（保留所有现有配置与 Token）
+sudo ubmcp-relay rotate-tokens  # 一键轮换 Host & Client Token
+sudo ubmcp-relay uninstall      # 彻底卸载
 ```
 
-### 模式 3：Docker + Caddy 自动 HTTPS（适合内存 ≥ 2G 且 443 空闲的 VPS）
+### 非交互静默模式（适合自动化脚本，加 `--yes`）
 
-自动拉取 GitHub Actions 发布的多架构镜像 `ghcr.io/cheese1qaq/unity-blender-mcp-relay:latest`（支持 `amd64` / `arm64`，免本地编译）：
-
-```bash
-curl -fsSL https://raw.githubusercontent.com/cheese1QAQ/Unity-Blender-MCP/main/relay/scripts/deploy.sh \
-  | sudo bash -s -- install --mode docker --domain mcp.example.com
-```
-
-> 若 VPS 上已有 Nginx / Caddy，可追加 `--no-caddy --port 8080`，只启动 `relay` 容器并监听 `127.0.0.1:8080`。
-
-### 日常一键运维命令（安装后自动注册 `ubmcp-relay`）
-
-```bash
-sudo ubmcp-relay status         # 查看容器 / systemd 运行状态与 /healthz
-sudo ubmcp-relay logs           # 实时跟踪日志
-sudo ubmcp-relay update         # 拉取最新镜像 / 最新 Release 版本平滑升级（保留原 Token）
-sudo ubmcp-relay rotate-tokens  # 一键轮换 Host & Client Token 并重启服务
-sudo ubmcp-relay uninstall      # 彻底卸载服务与配置
-```
+- **1G 内存 VPS / 443 已被占用（零 Docker / 零 Nginx / 零 Caddy，内置 HTTPS 监听 `:8443`，约 15 MB 内存）**：
+  ```bash
+  curl -fsSL https://raw.githubusercontent.com/cheese1QAQ/Unity-Blender-MCP/main/relay/scripts/deploy.sh \
+    | sudo bash -s -- install --yes --mode systemd --domain mcp.example.com --listen :8443
+  ```
+- **复用已有 PEM 证书 / Cloudflare 15 年源证书（不占 80 也不占 443，支持续期热加载）**：
+  ```bash
+  curl -fsSL https://raw.githubusercontent.com/cheese1QAQ/Unity-Blender-MCP/main/relay/scripts/deploy.sh \
+    | sudo bash -s -- install --yes --mode systemd --domain mcp.example.com --listen :8443 \
+      --tls cert --tls-cert /etc/ssl/fullchain.pem --tls-key /etc/ssl/privkey.pem
+  ```
+- **Docker + Caddy 自动 HTTPS（适合内存 ≥ 2G 且 443 空闲的 VPS）**：
+  ```bash
+  curl -fsSL https://raw.githubusercontent.com/cheese1QAQ/Unity-Blender-MCP/main/relay/scripts/deploy.sh \
+    | sudo bash -s -- install --yes --mode docker --domain mcp.example.com
+  ```
 
 ---
 
