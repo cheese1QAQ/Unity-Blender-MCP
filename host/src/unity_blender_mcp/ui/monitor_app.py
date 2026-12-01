@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import ctypes
 import math
 import os
 import time
@@ -16,7 +17,6 @@ from ..runtime import HostRuntime
 from ..state import StateSnapshot
 
 # ==================== 3D Viewport Pixel Workbench Palette ====================
-# Warm Blender-inspired charcoal viewport + retro pixel hardware rack modules
 COL_BG_CANVAS = imgui.ImVec4(0.102, 0.110, 0.125, 1.0)      # #1A1C20
 COL_CARD_BG = imgui.ImVec4(0.133, 0.145, 0.173, 1.0)        # #22252C
 COL_CARD_HOVER = imgui.ImVec4(0.157, 0.173, 0.208, 1.0)     # #282C35
@@ -25,20 +25,25 @@ COL_BORDER = imgui.ImVec4(0.204, 0.224, 0.271, 1.0)         # #343945
 COL_BORDER_HI = imgui.ImVec4(0.310, 0.345, 0.420, 1.0)      # #4F586B
 COL_DIVIDER = imgui.ImVec4(0.165, 0.180, 0.216, 1.0)        # #2A2E37
 
-COL_TEXT = imgui.ImVec4(0.910, 0.925, 0.949, 1.0)           # #E8ECF2
-COL_MUTED = imgui.ImVec4(0.510, 0.545, 0.616, 1.0)          # #828B9D
+COL_TEXT = imgui.ImVec4(0.920, 0.935, 0.955, 1.0)           # #EBEFF4
+COL_MUTED = imgui.ImVec4(0.545, 0.580, 0.650, 1.0)          # #8B94A6
 
 # Signature identity accents
 COL_RELAY_MINT = imgui.ImVec4(0.204, 0.827, 0.600, 1.0)     # #34D399
 COL_BLENDER_ORANGE = imgui.ImVec4(0.949, 0.549, 0.157, 1.0) # #F28C28
 COL_UNITY_CYAN = imgui.ImVec4(0.345, 0.769, 0.863, 1.0)     # #58C4DC
+COL_GUIDE_INDIGO = imgui.ImVec4(0.490, 0.560, 0.780, 1.0)   # #7D8FC7
 
 # Pixel LED lamp colors
 COL_LED_GREEN = imgui.ImVec4(0.220, 0.880, 0.480, 1.0)      # #38E07A
 COL_LED_AMBER = imgui.ImVec4(0.960, 0.745, 0.220, 1.0)      # #F5BE38
 COL_LED_RED = imgui.ImVec4(0.940, 0.310, 0.310, 1.0)        # #F04F4F
-COL_LED_SLATE = imgui.ImVec4(0.380, 0.415, 0.490, 1.0)      # #616A7D
+COL_LED_SLATE = imgui.ImVec4(0.420, 0.455, 0.530, 1.0)      # #6B7487
 COL_LED_CYAN = imgui.ImVec4(0.250, 0.850, 0.920, 1.0)       # #40D9EB
+
+# ImGui FreeType builder flags for 100% razor-sharp 1-bit pixel font rasterization
+_FT_MONO_HINTING = 1 << 3
+_FT_MONOCHROME = 1 << 4
 
 
 def _u32(col: imgui.ImVec4, alpha_scale: float = 1.0) -> int:
@@ -47,26 +52,25 @@ def _u32(col: imgui.ImVec4, alpha_scale: float = 1.0) -> int:
     )
 
 
+def _assets_dir() -> Path:
+    return Path(__file__).resolve().parent / "assets"
+
+
 def _find_pixel_font(preferred: str = "") -> str | None:
     """Locate bundled Fusion Pixel CJK font first, then user path, then OS fallback."""
-    assets_dir = Path(__file__).resolve().parent / "assets"
+    assets = _assets_dir()
     candidates: list[str] = []
     if preferred:
         candidates.append(preferred)
     candidates.extend(
         [
-            str(assets_dir / "fusion-pixel-12px-monospaced-zh_hans.otf"),
-            str(assets_dir / "fusion-pixel-12px-monospaced-zh_hans.ttf"),
+            str(assets / "fusion-pixel-12px-monospaced-zh_hans.otf"),
+            str(assets / "fusion-pixel-12px-monospaced-zh_hans.ttf"),
         ]
     )
     if os.name == "nt":
         win_fonts = Path(os.environ.get("WINDIR", r"C:\Windows")) / "Fonts"
-        candidates.extend(
-            [
-                str(win_fonts / "msyh.ttc"),
-                str(win_fonts / "simhei.ttf"),
-            ]
-        )
+        candidates.extend([str(win_fonts / "msyh.ttc"), str(win_fonts / "simhei.ttf")])
     else:
         candidates.extend(
             [
@@ -81,8 +85,36 @@ def _find_pixel_font(preferred: str = "") -> str | None:
 
 
 def _find_cjk_font(preferred: str = "") -> str | None:
-    """Backward-compatible alias for font discovery."""
     return _find_pixel_font(preferred)
+
+
+def _apply_windows_window_icon(window_title: str) -> None:
+    """Apply custom pixel-art app_icon.ico to Win32 titlebar and taskbar icon."""
+    if os.name != "nt":
+        return
+    ico_path = _assets_dir() / "app_icon.ico"
+    if not ico_path.is_file():
+        return
+    try:
+        user32 = ctypes.windll.user32
+        hwnd = user32.FindWindowW(None, window_title)
+        if not hwnd:
+            hwnd = user32.GetActiveWindow()
+        if not hwnd:
+            return
+        IMAGE_ICON = 1
+        LR_LOADFROMFILE = 0x0010
+        WM_SETICON = 0x0080
+        ICON_SMALL = 0
+        ICON_BIG = 1
+        h_small = user32.LoadImageW(None, str(ico_path), IMAGE_ICON, 16, 16, LR_LOADFROMFILE)
+        h_big = user32.LoadImageW(None, str(ico_path), IMAGE_ICON, 32, 32, LR_LOADFROMFILE)
+        if h_small:
+            user32.SendMessageW(hwnd, WM_SETICON, ICON_SMALL, h_small)
+        if h_big:
+            user32.SendMessageW(hwnd, WM_SETICON, ICON_BIG, h_big)
+    except Exception:
+        pass
 
 
 def _fmt_time(ts: float | None) -> str:
@@ -111,7 +143,7 @@ def _status_color(status: str) -> imgui.ImVec4:
 
 # ==================== Pixel Art Drawing Helpers ====================
 def _draw_viewport_grid(dl: imgui.ImDrawList, x0: float, y0: float, w: float, h: float) -> None:
-    """Subtle 3D CAD / Blender viewport crosshair grid (original 3D workbench motif)."""
+    """Subtle 3D CAD / Blender viewport crosshair grid."""
     step = 44.0
     cross_col = _u32(imgui.ImVec4(0.20, 0.22, 0.26, 0.55))
     dot_col = _u32(imgui.ImVec4(0.24, 0.26, 0.31, 0.40))
@@ -133,17 +165,12 @@ def _draw_viewport_grid(dl: imgui.ImDrawList, x0: float, y0: float, w: float, h:
         ix += 1
 
 
-def _draw_pixel_cube_emblem(dl: imgui.ImDrawList, x: float, y: float, size: float = 40.0) -> None:
-    """Draw a pixel-art 3D isometric wireframe cube emblem in Blender Orange + Unity Cyan."""
+def _draw_pixel_cube_emblem(dl: imgui.ImDrawList, x: float, y: float, size: float = 38.0) -> None:
+    """Draw a pixel-art 3D isometric cube emblem matching app_icon.ico."""
     dl.add_rect_filled(imgui.ImVec2(x, y), imgui.ImVec2(x + size, y + size), _u32(COL_FRAME_BG))
     dl.add_rect(imgui.ImVec2(x, y), imgui.ImVec2(x + size, y + size), _u32(COL_BORDER_HI), rounding=0.0, thickness=1.0)
-    # Corner rivets (2x2 pixels)
-    rivet = _u32(COL_MUTED, 0.5)
-    dl.add_rect_filled(imgui.ImVec2(x + 2, y + 2), imgui.ImVec2(x + 4, y + 4), rivet)
-    dl.add_rect_filled(imgui.ImVec2(x + size - 4, y + size - 4), imgui.ImVec2(x + size - 2, y + size - 2), rivet)
-
     cx, cy = x + size * 0.5, y + size * 0.5
-    r = size * 0.30
+    r = size * 0.31
     top = imgui.ImVec2(cx, cy - r)
     ur = imgui.ImVec2(cx + r * 0.92, cy - r * 0.45)
     lr = imgui.ImVec2(cx + r * 0.92, cy + r * 0.48)
@@ -152,50 +179,34 @@ def _draw_pixel_cube_emblem(dl: imgui.ImDrawList, x: float, y: float, size: floa
     ul = imgui.ImVec2(cx - r * 0.92, cy - r * 0.45)
     mid = imgui.ImVec2(cx, cy + r * 0.02)
 
-    # Top face edges (Blender Orange)
-    c_orange = _u32(COL_BLENDER_ORANGE)
-    c_cyan = _u32(COL_UNITY_CYAN)
-    c_mint = _u32(COL_RELAY_MINT)
-    dl.add_line(top, ur, c_orange, 2.0)
-    dl.add_line(top, ul, c_orange, 2.0)
-    dl.add_line(ul, mid, c_orange, 2.0)
-    dl.add_line(ur, mid, c_orange, 2.0)
-    # Vertical & bottom edges (Unity Cyan)
-    dl.add_line(ul, ll, c_cyan, 2.0)
-    dl.add_line(ur, lr, c_cyan, 2.0)
-    dl.add_line(ll, bot, c_cyan, 2.0)
-    dl.add_line(lr, bot, c_cyan, 2.0)
-    dl.add_line(mid, bot, c_mint, 2.0)
-    # Crisp 3x3 pixel vertex node at center
+    dl.add_quad_filled(top, ur, mid, ul, _u32(COL_BLENDER_ORANGE, 0.92))
+    dl.add_quad_filled(ul, mid, bot, ll, _u32(COL_UNITY_CYAN, 0.55))
+    dl.add_quad_filled(ur, lr, bot, mid, _u32(COL_UNITY_CYAN, 0.85))
+    dl.add_line(mid, bot, _u32(COL_RELAY_MINT), 2.0)
     dl.add_rect_filled(imgui.ImVec2(mid.x - 1.5, mid.y - 1.5), imgui.ImVec2(mid.x + 1.5, mid.y + 1.5), _u32(COL_TEXT))
 
 
-# 7x7 circular-stepped pixel LED bitmap (1=body, 2=specular highlight)
-_LED_BITMAP = (
+# Compact 5x5 pixel LED dot + 7x7 dark bezel (total ~14-16px — clean, refined, never bulky)
+_LED_5X5 = (
+    " 111 ",
+    "12111",
+    "11111",
+    "11111",
+    " 111 ",
+)
+
+_LED_BEZEL_7X7 = (
     "  111  ",
-    " 12211 ",
-    "1211111",
-    "1111111",
-    "1111111",
-    " 11111 ",
+    " 1   1 ",
+    "1     1",
+    "1     1",
+    "1     1",
+    " 1   1 ",
     "  111  ",
 )
 
-# 9x9 bezel outline ring around the 7x7 LED
-_LED_BEZEL = (
-    "  11111  ",
-    " 1     1 ",
-    "1       1",
-    "1       1",
-    "1       1",
-    "1       1",
-    "1       1",
-    " 1     1 ",
-    "  11111  ",
-)
 
-
-def _draw_pixel_led_lamp(
+def _draw_compact_pixel_led(
     dl: imgui.ImDrawList,
     cx: float,
     cy: float,
@@ -203,48 +214,43 @@ def _draw_pixel_led_lamp(
     led_col: imgui.ImVec4,
     pulse: bool = False,
 ) -> None:
-    """Draw a crisp retro pixel-art LED indicator with stepped pixel glow halo."""
+    """Draw a compact, crisp pixel-art LED indicator (~15px) with subtle stepped glow."""
     t = time.perf_counter()
-    alpha_mod = 0.72 + 0.28 * math.sin(t * 4.5) if pulse else 1.0
+    alpha_mod = 0.68 + 0.32 * math.sin(t * 4.5) if pulse else 1.0
 
-    # Stepped pixel outer glow (concentric integer squares)
-    glow_outer = _u32(led_col, 0.11 * alpha_mod)
-    glow_inner = _u32(led_col, 0.22 * alpha_mod)
-    r_out = px * 6.0
-    r_in = px * 4.8
-    dl.add_rect_filled(imgui.ImVec2(cx - r_out, cy - r_out + px), imgui.ImVec2(cx + r_out, cy + r_out - px), glow_outer)
-    dl.add_rect_filled(imgui.ImVec2(cx - r_out + px, cy - r_out), imgui.ImVec2(cx + r_out - px, cy + r_out), glow_outer)
-    dl.add_rect_filled(imgui.ImVec2(cx - r_in, cy - r_in + px), imgui.ImVec2(cx + r_in, cy + r_in - px), glow_inner)
-    dl.add_rect_filled(imgui.ImVec2(cx - r_in + px, cy - r_in), imgui.ImVec2(cx + r_in - px, cy + r_in), glow_inner)
+    # Subtle stepped glow ring
+    glow_u32 = _u32(led_col, 0.22 * alpha_mod)
+    r_g = px * 4.2
+    dl.add_rect_filled(imgui.ImVec2(cx - r_g, cy - r_g + px), imgui.ImVec2(cx + r_g, cy + r_g - px), glow_u32)
+    dl.add_rect_filled(imgui.ImVec2(cx - r_g + px, cy - r_g), imgui.ImVec2(cx + r_g - px, cy + r_g), glow_u32)
 
-    # Dark pixel bezel (9x9)
-    bezel_col = _u32(imgui.ImVec4(0.05, 0.06, 0.08, 0.95))
-    bx0 = math.floor(cx - 4.5 * px)
-    by0 = math.floor(cy - 4.5 * px)
-    for row_i, row in enumerate(_LED_BEZEL):
+    # 7x7 dark pixel bezel
+    bezel_u32 = _u32(imgui.ImVec4(0.05, 0.06, 0.08, 0.95))
+    bx0 = math.floor(cx - 3.5 * px)
+    by0 = math.floor(cy - 3.5 * px)
+    for row_i, row in enumerate(_LED_BEZEL_7X7):
         for col_i, ch in enumerate(row):
             if ch == "1":
-                rx = bx0 + col_i * px
-                ry = by0 + row_i * px
-                dl.add_rect_filled(imgui.ImVec2(rx, ry), imgui.ImVec2(rx + px, ry + px), bezel_col)
+                rx, ry = bx0 + col_i * px, by0 + row_i * px
+                dl.add_rect_filled(imgui.ImVec2(rx, ry), imgui.ImVec2(rx + px, ry + px), bezel_u32)
 
-    # LED pixel body (7x7) + specular highlight pixels
+    # 5x5 LED pixel core + specular dot
     body_u32 = _u32(led_col, alpha_mod)
-    hi_col = imgui.ImVec4(
-        min(1.0, led_col.x * 0.45 + 0.55),
-        min(1.0, led_col.y * 0.45 + 0.55),
-        min(1.0, led_col.z * 0.45 + 0.55),
-        alpha_mod,
+    hi_u32 = _u32(
+        imgui.ImVec4(
+            min(1.0, led_col.x * 0.4 + 0.6),
+            min(1.0, led_col.y * 0.4 + 0.6),
+            min(1.0, led_col.z * 0.4 + 0.6),
+            alpha_mod,
+        )
     )
-    hi_u32 = _u32(hi_col)
-    lx0 = math.floor(cx - 3.5 * px)
-    ly0 = math.floor(cy - 3.5 * px)
-    for row_i, row in enumerate(_LED_BITMAP):
+    lx0 = math.floor(cx - 2.5 * px)
+    ly0 = math.floor(cy - 2.5 * px)
+    for row_i, row in enumerate(_LED_5X5):
         for col_i, ch in enumerate(row):
             if ch == " ":
                 continue
-            rx = lx0 + col_i * px
-            ry = ly0 + row_i * px
+            rx, ry = lx0 + col_i * px, ly0 + row_i * px
             dl.add_rect_filled(
                 imgui.ImVec2(rx, ry),
                 imgui.ImVec2(rx + px, ry + px),
@@ -261,22 +267,17 @@ def _draw_pixel_hardware_card(
     accent: imgui.ImVec4,
     hovered: bool = False,
 ) -> None:
-    """Draw a pixel-styled hardware module card with top accent bar and corner ticks."""
+    """Draw a pixel-styled hardware module card with top accent bar and crisp shadow."""
     bg = _u32(COL_CARD_HOVER if hovered else COL_CARD_BG)
     border = _u32(COL_BORDER_HI if hovered else COL_BORDER)
-    acc = _u32(accent, 0.95 if hovered else 0.78)
+    acc = _u32(accent, 0.95 if hovered else 0.80)
     shadow = _u32(imgui.ImVec4(0.03, 0.035, 0.045, 0.55))
 
-    # Crisp 3px pixel drop-shadow offset
     dl.add_rect_filled(imgui.ImVec2(x + 3, y + 3), imgui.ImVec2(x + w + 3, y + h + 3), shadow)
-    # Main body
     dl.add_rect_filled(imgui.ImVec2(x, y), imgui.ImVec2(x + w, y + h), bg)
-    # 1px outer frame
     dl.add_rect(imgui.ImVec2(x, y), imgui.ImVec2(x + w, y + h), border, rounding=0.0, thickness=1.0)
-    # 3px top hardware color strip
     dl.add_rect_filled(imgui.ImVec2(x + 1, y + 1), imgui.ImVec2(x + w - 1, y + 4), acc)
-    # Subtle pixel corner screws (2x2)
-    screw = _u32(COL_BORDER_HI, 0.75)
+    screw = _u32(COL_BORDER_HI, 0.70)
     dl.add_rect_filled(imgui.ImVec2(x + 6, y + h - 8), imgui.ImVec2(x + 8, y + h - 6), screw)
     dl.add_rect_filled(imgui.ImVec2(x + w - 8, y + h - 8), imgui.ImVec2(x + w - 6, y + h - 6), screw)
 
@@ -289,10 +290,10 @@ def _draw_pixel_slots(
     total: int,
     fill_col: imgui.ImVec4,
 ) -> None:
-    """Draw segmented pixel blocks [■][■][□][□] for Blender concurrency pool."""
+    """Draw compact segmented pixel blocks [■][■][□][□] for Blender concurrency pool."""
     total = max(1, min(total, 8))
-    slot_w = 18.0
-    slot_h = 10.0
+    slot_w = 14.0
+    slot_h = 8.0
     gap = 4.0
     for i in range(total):
         sx = x + i * (slot_w + gap)
@@ -326,10 +327,11 @@ def _apply_workbench_style() -> None:
     style.window_border_size = 0.0
     style.child_border_size = 1.0
     style.frame_border_size = 1.0
+    style.popup_border_size = 1.0
 
     style.set_color_(imgui.Col_.window_bg.value, COL_BG_CANVAS)
     style.set_color_(imgui.Col_.child_bg.value, COL_CARD_BG)
-    style.set_color_(imgui.Col_.popup_bg.value, COL_CARD_BG)
+    style.set_color_(imgui.Col_.popup_bg.value, imgui.ImVec4(0.145, 0.158, 0.190, 0.98))
     style.set_color_(imgui.Col_.border.value, COL_BORDER)
     style.set_color_(imgui.Col_.text.value, COL_TEXT)
     style.set_color_(imgui.Col_.text_disabled.value, COL_MUTED)
@@ -387,6 +389,16 @@ class MonitorApp:
         self._draft = self.runtime.config_manager.get()
         self._draft_dirty = False
 
+    def _save_draft(self, toast_msg: str = "配置已保存并生效") -> bool:
+        try:
+            self.runtime.config_manager.replace(self._draft, persist=True)
+            self._draft_dirty = False
+            self._toast(toast_msg)
+            return True
+        except Exception as exc:
+            self._toast(f"保存失败: {exc}", duration=5.0)
+            return False
+
     def _push_font(self, font_spec: tuple[imgui.ImFont, float] | None) -> bool:
         if font_spec is not None:
             imgui.push_font(font_spec[0], font_spec[1])
@@ -404,15 +416,11 @@ class MonitorApp:
         win_pos = imgui.get_window_pos()
         win_size = imgui.get_window_size()
 
-        # Paint 3D Viewport crosshair grid behind all widgets
         _draw_viewport_grid(dl, win_pos.x, win_pos.y, win_size.x, win_size.y)
-
-        # 1. Top Header Bar
         self._render_top_header(snap)
 
-        # 2. Main Content Region (reserves 52px for crisp bottom footer breathing room)
         avail = imgui.get_content_region_avail()
-        body_h = max(240.0, avail.y - 52.0)
+        body_h = max(240.0, avail.y - 46.0)
 
         imgui.push_style_color(imgui.Col_.child_bg.value, imgui.ImVec4(0.0, 0.0, 0.0, 0.0))
         if imgui.begin_child("MainCanvas", imgui.ImVec2(0.0, body_h), 0):
@@ -427,7 +435,6 @@ class MonitorApp:
         imgui.end_child()
         imgui.pop_style_color(1)
 
-        # 3. Bottom Minimal Instrument Footer
         self._render_footer(snap)
 
     # -------------------- Top Header & Pixel Nav --------------------
@@ -435,23 +442,20 @@ class MonitorApp:
         dl = imgui.get_window_draw_list()
         start = imgui.get_cursor_screen_pos()
 
-        # Pixel isometric cube emblem
-        _draw_pixel_cube_emblem(dl, start.x, start.y + 2.0, 40.0)
+        _draw_pixel_cube_emblem(dl, start.x, start.y + 2.0, 38.0)
 
-        # Brand title + subtitle
-        imgui.set_cursor_screen_pos(imgui.ImVec2(start.x + 52.0, start.y + 1.0))
+        imgui.set_cursor_screen_pos(imgui.ImVec2(start.x + 50.0, start.y + 1.0))
         pushed = self._push_font(self.font_title)
         imgui.text_colored(COL_TEXT, "unity-blender-mcp")
         if pushed:
             imgui.pop_font()
 
-        imgui.set_cursor_screen_pos(imgui.ImVec2(start.x + 53.0, start.y + 28.0))
+        imgui.set_cursor_screen_pos(imgui.ImVec2(start.x + 51.0, start.y + 27.0))
         pushed_s = self._push_font(self.font_small)
         imgui.text_colored(COL_MUTED, f"3D WORKBENCH HOST v{__version__}")
         if pushed_s:
             imgui.pop_font()
 
-        # Right-aligned pixel navigation tabs
         active_jobs = sum(1 for j in snap.jobs if j.status in ("queued", "running"))
         err_count = sum(1 for a in snap.audit_logs if not a.ok)
         tabs = [
@@ -462,13 +466,13 @@ class MonitorApp:
         ]
 
         win_w = imgui.get_window_width()
-        tab_widths = [imgui.calc_text_size(lbl).x + 26.0 for _, lbl in tabs]
+        tab_widths = [imgui.calc_text_size(lbl).x + 24.0 for _, lbl in tabs]
         total_tabs_w = sum(tab_widths) + 8.0 * (len(tabs) - 1)
         nav_x = max(start.x + 340.0, imgui.get_window_pos().x + win_w - 20.0 - total_tabs_w)
 
         cur_x = nav_x
         for (tid, lbl), tw in zip(tabs, tab_widths):
-            imgui.set_cursor_screen_pos(imgui.ImVec2(cur_x, start.y + 8.0))
+            imgui.set_cursor_screen_pos(imgui.ImVec2(cur_x, start.y + 7.0))
             is_active = self.active_tab == tid
             if is_active:
                 imgui.push_style_color(imgui.Col_.button.value, imgui.ImVec4(0.19, 0.22, 0.28, 1.0))
@@ -476,30 +480,28 @@ class MonitorApp:
             else:
                 imgui.push_style_color(imgui.Col_.button.value, imgui.ImVec4(0.12, 0.13, 0.16, 0.85))
                 imgui.push_style_color(imgui.Col_.border.value, COL_BORDER)
-            if imgui.button(f"{lbl}##nav_{tid}", imgui.ImVec2(tw, 30.0)):
+            if imgui.button(f"{lbl}##nav_{tid}", imgui.ImVec2(tw, 28.0)):
                 self.active_tab = tid
             imgui.pop_style_color(2)
             cur_x += tw + 8.0
 
-        # Advance cursor cleanly below header + crisp divider
-        imgui.set_cursor_screen_pos(imgui.ImVec2(start.x, start.y + 52.0))
+        imgui.set_cursor_screen_pos(imgui.ImVec2(start.x, start.y + 48.0))
         imgui.separator()
-        imgui.dummy(imgui.ImVec2(0.0, 4.0))
+        imgui.dummy(imgui.ImVec2(0.0, 2.0))
 
     # -------------------- Tab 1: Minimal Pixel-Lamp Overview --------------------
     def _render_overview_tab(self, snap: StateSnapshot) -> None:
         avail = imgui.get_content_region_avail()
         dl = imgui.get_window_draw_list()
 
-        # Compute centered 3-card grid geometry
-        gap = 24.0
+        gap = 20.0
         card_w = min(340.0, max(250.0, (avail.x - gap * 2.0 - 40.0) / 3.0))
-        card_h = 252.0
+        card_h = 200.0
+        guide_h = 122.0
         row_w = card_w * 3.0 + gap * 2.0
 
-        # Center vertically inside the canvas
-        block_h = 56.0 + card_h + 30.0 + 38.0
-        top_pad = max(18.0, (avail.y - block_h) * 0.44)
+        block_h = 54.0 + card_h + 18.0 + guide_h + 22.0 + 34.0
+        top_pad = max(14.0, (avail.y - block_h) * 0.42)
         left_pad = max(12.0, (avail.x - row_w) * 0.5)
 
         origin = imgui.get_cursor_screen_pos()
@@ -516,12 +518,12 @@ class MonitorApp:
         sub_txt = "REMOTE RELAY  ·  BLENDER CLI  ·  UNITY EDITOR"
         pushed_s = self._push_font(self.font_small)
         sub_w = imgui.calc_text_size(sub_txt).x
-        imgui.set_cursor_screen_pos(imgui.ImVec2(origin.x + (avail.x - sub_w) * 0.5, origin.y + top_pad + 32.0))
+        imgui.set_cursor_screen_pos(imgui.ImVec2(origin.x + (avail.x - sub_w) * 0.5, origin.y + top_pad + 30.0))
         imgui.text_colored(COL_MUTED, sub_txt)
         if pushed_s:
             imgui.pop_font()
 
-        cards_y = origin.y + top_pad + 64.0
+        cards_y = origin.y + top_pad + 56.0
         x0 = origin.x + left_pad
 
         # --- Card 1: Remote Relay / Tunnel Status Lamp ---
@@ -530,12 +532,12 @@ class MonitorApp:
             r_col, r_pulse, r_word = COL_LED_SLATE, False, "LOCAL"
             r_line1 = "仅本地监听 127.0.0.1"
             r_line2 = f"活跃请求 {t.active_sessions} · 累计 {t.total_requests}"
-            r_btn = "复制地址"
+            r_btn = "复制"
         elif t.state == "connected":
             r_col, r_pulse, r_word = COL_LED_GREEN, False, "ONLINE"
             rtt_part = f"{t.rtt_ms:.0f} ms" if t.rtt_ms is not None else "已就绪"
             mode_name = "Relay" if t.mode == "relay" else "Cloudflare"
-            r_line1 = f"{mode_name} 远端已连通 · {rtt_part}"
+            r_line1 = f"{mode_name} 已连通 · {rtt_part}"
             r_line2 = f"活跃请求 {t.active_sessions} · 累计 {t.total_requests}"
             r_btn = "重连"
         elif t.state == "connecting":
@@ -546,10 +548,10 @@ class MonitorApp:
         else:
             r_col, r_pulse, r_word = COL_LED_RED, False, "OFFLINE"
             r_line1 = f"远端未连通 ({t.mode})"
-            r_line2 = (t.last_error[:28] + "...") if len(t.last_error) > 28 else (t.last_error or "等待配置或网络恢复")
+            r_line2 = (t.last_error[:28] + "...") if len(t.last_error) > 28 else (t.last_error or "点右下角 [配置] 填写隧道")
             r_btn = "重连"
 
-        if self._draw_status_lamp_card(
+        r_act, r_cfg = self._draw_status_lamp_card(
             dl,
             card_id="remote",
             x=x0,
@@ -565,7 +567,8 @@ class MonitorApp:
             line1=r_line1,
             line2=r_line2,
             action_label=r_btn,
-        ):
+        )
+        if r_act:
             if t.mode == "local":
                 url = self.runtime.get_effective_mcp_url()
                 imgui.set_clipboard_text(url)
@@ -573,6 +576,9 @@ class MonitorApp:
             else:
                 self.runtime.trigger_restart_tunnel()
                 self._toast("已触发远端隧道重连")
+        if r_cfg:
+            self._reload_draft()
+            imgui.open_popup("##popup_cfg_remote")
 
         # --- Card 2: Blender CLI Status Lamp ---
         b = snap.blender
@@ -580,7 +586,7 @@ class MonitorApp:
         if missing_blender:
             b_col, b_pulse, b_word = COL_LED_RED, False, "MISSING"
             b_line1 = "未找到 blender.exe"
-            b_line2 = "请在设置页配置可执行路径"
+            b_line2 = "点右下角 [配置] 填写路径"
         elif b.running_count >= b.max_concurrency:
             b_col, b_pulse, b_word = COL_LED_AMBER, True, "FULL"
             b_line1 = f"满载运行 {b.running_count} / {b.max_concurrency}"
@@ -595,7 +601,7 @@ class MonitorApp:
             b_line1 = ver_short[:28]
             b_line2 = f"算力池待命 · 0 / {b.max_concurrency} 槽位"
 
-        if self._draw_status_lamp_card(
+        b_act, b_cfg = self._draw_status_lamp_card(
             dl,
             card_id="blender",
             x=x0 + card_w + gap,
@@ -610,11 +616,15 @@ class MonitorApp:
             status_word=b_word,
             line1=b_line1,
             line2=b_line2,
-            action_label="检测版本",
+            action_label="检测",
             slots=(b.running_count, b.max_concurrency),
-        ):
+        )
+        if b_act:
             self.runtime.trigger_detect_blender()
             self._toast("正在检测 Blender 版本...")
+        if b_cfg:
+            self._reload_draft()
+            imgui.open_popup("##popup_cfg_blender")
 
         # --- Card 3: Unity Editor Status Lamp ---
         u = snap.unity
@@ -630,13 +640,13 @@ class MonitorApp:
         elif u.status == "unknown":
             u_col, u_pulse, u_word = COL_LED_SLATE, False, "STANDBY"
             u_line1 = "尚未探测 Unity MCP"
-            u_line2 = "点击右下角探测连通性"
+            u_line2 = "点击右下角 [探测] 或 [配置]"
         else:
             u_col, u_pulse, u_word = COL_LED_RED, False, "OFFLINE"
             u_line1 = "未连接到本地 Unity MCP"
             u_line2 = u.mcp_url or "127.0.0.1:8081/mcp"
 
-        if self._draw_status_lamp_card(
+        u_act, u_cfg = self._draw_status_lamp_card(
             dl,
             card_id="unity",
             x=x0 + (card_w + gap) * 2.0,
@@ -651,14 +661,25 @@ class MonitorApp:
             status_word=u_word,
             line1=u_line1,
             line2=u_line2,
-            action_label="测试连通",
-        ):
+            action_label="探测",
+        )
+        if u_act:
             self.runtime.trigger_probe_unity()
             self._toast("正在探测本地 Unity MCP...")
+        if u_cfg:
+            self._reload_draft()
+            imgui.open_popup("##popup_cfg_unity")
 
-        # --- Compact Quick Control Strip below the 3 cards ---
-        ctrl_y = cards_y + card_h + 28.0
-        btn_h = 34.0
+        # Render inline card configuration popups
+        self._render_card_config_popups()
+
+        # --- Card 4: Concise Quick-Start Guide Card ---
+        guide_y = cards_y + card_h + 18.0
+        self._draw_quick_guide_card(dl, x0, guide_y, row_w, guide_h)
+
+        # --- Compact Quick Control Strip ---
+        ctrl_y = guide_y + guide_h + 20.0
+        btn_h = 32.0
         btn_gap = 12.0
         pause_lbl = "恢复接收 (RESUME)" if snap.paused else "暂停接收 (PAUSE)"
         ro_lbl = "关闭只读 (RO ON)" if snap.read_only else "只读模式 (READ-ONLY)"
@@ -666,10 +687,10 @@ class MonitorApp:
         copy_lbl = "复制 MCP 地址"
 
         btn_specs = [
-            ("pause", pause_lbl, 170.0),
-            ("ro", ro_lbl, 182.0),
-            ("kill", kill_lbl, 172.0),
-            ("copy", copy_lbl, 152.0),
+            ("pause", pause_lbl, 168.0),
+            ("ro", ro_lbl, 180.0),
+            ("kill", kill_lbl, 170.0),
+            ("copy", copy_lbl, 150.0),
         ]
         total_ctrl_w = sum(w for _, _, w in btn_specs) + btn_gap * (len(btn_specs) - 1)
         bx = origin.x + max(12.0, (avail.x - total_ctrl_w) * 0.5)
@@ -729,58 +750,197 @@ class MonitorApp:
         line2: str,
         action_label: str,
         slots: tuple[int, int] | None = None,
-    ) -> bool:
-        """Render a single pixel-hardware status lamp card; returns True if action button clicked."""
+    ) -> tuple[bool, bool]:
+        """Render a compact pixel-lamp card; returns (action_clicked, config_clicked)."""
         mouse = imgui.get_mouse_pos()
         hovered = (x <= mouse.x <= x + w) and (y <= mouse.y <= y + h)
         _draw_pixel_hardware_card(dl, x, y, w, h, accent, hovered=hovered)
 
-        # Header tag (small pixel font) + title
-        imgui.set_cursor_screen_pos(imgui.ImVec2(x + 18.0, y + 16.0))
+        # Top tag + card title
+        imgui.set_cursor_screen_pos(imgui.ImVec2(x + 16.0, y + 14.0))
         ps = self._push_font(self.font_small)
         imgui.text_colored(accent, tag)
         if ps:
             imgui.pop_font()
 
-        imgui.set_cursor_screen_pos(imgui.ImVec2(x + 18.0, y + 34.0))
+        imgui.set_cursor_screen_pos(imgui.ImVec2(x + 16.0, y + 32.0))
         imgui.text_colored(COL_TEXT, title)
 
-        # Centerpiece: Pixel LED Lamp + crisp big status word
-        led_cx = x + 56.0
-        led_cy = y + 110.0
-        _draw_pixel_led_lamp(dl, led_cx, led_cy, px=5.0, led_col=led_col, pulse=pulse)
+        # Compact inline pixel LED (~15px) + status word on one clean line
+        led_cx = x + 28.0
+        led_cy = y + 76.0
+        _draw_compact_pixel_led(dl, led_cx, led_cy, px=2.0, led_col=led_col, pulse=pulse)
 
-        imgui.set_cursor_screen_pos(imgui.ImVec2(x + 104.0, y + 95.0))
+        imgui.set_cursor_screen_pos(imgui.ImVec2(x + 48.0, y + 63.0))
         pt = self._push_font(self.font_title)
         imgui.text_colored(led_col, status_word)
         if pt:
             imgui.pop_font()
 
-        # Optional pixel concurrency blocks for Blender
-        info_y = y + 158.0
+        # Optional Blender concurrency pixel slot bar
+        info_y = y + 106.0
         if slots is not None:
-            _draw_pixel_slots(dl, x + 18.0, y + 152.0, slots[0], slots[1], accent)
-            info_y = y + 170.0
+            _draw_pixel_slots(dl, x + 16.0, y + 102.0, slots[0], slots[1], accent)
+            info_y = y + 118.0
 
-        # Minimal 2-line caption (only what the user needs to see)
-        imgui.set_cursor_screen_pos(imgui.ImVec2(x + 18.0, info_y))
+        imgui.set_cursor_screen_pos(imgui.ImVec2(x + 16.0, info_y))
         imgui.text_colored(COL_TEXT, line1)
 
-        imgui.set_cursor_screen_pos(imgui.ImVec2(x + 18.0, info_y + 22.0))
+        imgui.set_cursor_screen_pos(imgui.ImVec2(x + 16.0, info_y + 20.0))
         ps2 = self._push_font(self.font_small)
         imgui.text_colored(COL_MUTED, line2)
         if ps2:
             imgui.pop_font()
 
-        # Subtle bottom-right action button
-        btn_w = 84.0
-        btn_h = 26.0
-        imgui.set_cursor_screen_pos(imgui.ImVec2(x + w - btn_w - 14.0, y + h - btn_h - 14.0))
+        # Bottom-right: quick action + [配置] button
+        btn_h = 24.0
+        cfg_w = 56.0
+        act_w = 56.0
+        btn_y = y + h - btn_h - 12.0
+        cfg_x = x + w - cfg_w - 12.0
+        act_x = cfg_x - act_w - 6.0
+
         ps3 = self._push_font(self.font_small)
-        clicked = imgui.button(f"{action_label}##card_{card_id}", imgui.ImVec2(btn_w, btn_h))
+        imgui.set_cursor_screen_pos(imgui.ImVec2(act_x, btn_y))
+        act_clicked = imgui.button(f"{action_label}##act_{card_id}", imgui.ImVec2(act_w, btn_h))
+
+        imgui.set_cursor_screen_pos(imgui.ImVec2(cfg_x, btn_y))
+        imgui.push_style_color(imgui.Col_.border.value, accent)
+        cfg_clicked = imgui.button(f"配置##cfg_{card_id}", imgui.ImVec2(cfg_w, btn_h))
+        imgui.pop_style_color(1)
         if ps3:
             imgui.pop_font()
-        return clicked
+
+        return act_clicked, cfg_clicked
+
+    def _draw_quick_guide_card(
+        self, dl: imgui.ImDrawList, x: float, y: float, w: float, h: float
+    ) -> None:
+        """Concise 3-step usage guide card aligned directly beneath the 3 status lamps."""
+        _draw_pixel_hardware_card(dl, x, y, w, h, COL_GUIDE_INDIGO, hovered=False)
+
+        imgui.set_cursor_screen_pos(imgui.ImVec2(x + 16.0, y + 12.0))
+        ps = self._push_font(self.font_small)
+        imgui.text_colored(COL_GUIDE_INDIGO, "04 / QUICK START · 快速上手")
+        if ps:
+            imgui.pop_font()
+
+        steps = [
+            ("1. 配节点", "点上方各卡片右下角 [配置] 填好远端隧道 / blender.exe / Unity 地址，并在 [设置] 添加项目白名单目录。"),
+            ("2. 看绿灯", "远端服务器绿灯 (或本地 LOCAL)、Blender 绿灯 READY、Unity 打开工程并运行插件亮绿灯 ONLINE。"),
+            ("3. 连 Agent", "点下方 [复制 MCP 地址] 与右下角 [复制 Token]，填入 AI 客户端 Header (Authorization: Bearer <Token>)。"),
+        ]
+        row_y = y + 34.0
+        for badge, desc in steps:
+            imgui.set_cursor_screen_pos(imgui.ImVec2(x + 16.0, row_y))
+            imgui.text_colored(COL_RELAY_MINT, badge)
+            imgui.set_cursor_screen_pos(imgui.ImVec2(x + 106.0, row_y))
+            imgui.text_colored(COL_TEXT, desc)
+            row_y += 26.0
+
+    # -------------------- Per-Card Quick Config Popups --------------------
+    def _render_card_config_popups(self) -> None:
+        # 1. Remote Tunnel Popup
+        imgui.set_next_window_size(imgui.ImVec2(500.0, 0.0), imgui.Cond_.appearing.value)
+        if imgui.begin_popup("##popup_cfg_remote"):
+            imgui.text_colored(COL_RELAY_MINT, "01 / 远端服务器穿透配置")
+            imgui.separator()
+            modes = ["local", "relay", "cloudflare"]
+            cur_idx = modes.index(self._draft.tunnel.mode) if self._draft.tunnel.mode in modes else 0
+            imgui.set_next_item_width(220)
+            ch, new_idx = imgui.combo("穿透模式##pop", cur_idx, modes)
+            if ch:
+                self._draft.tunnel.mode = modes[new_idx]  # type: ignore[assignment]
+
+            if self._draft.tunnel.mode == "relay":
+                imgui.set_next_item_width(-120)
+                _, self._draft.tunnel.relay.ws_url = imgui.input_text("Relay WSS", self._draft.tunnel.relay.ws_url)
+                imgui.set_next_item_width(-120)
+                _, self._draft.tunnel.relay.public_url = imgui.input_text("公网 MCP URL", self._draft.tunnel.relay.public_url)
+                imgui.set_next_item_width(-120)
+                _, self._draft.tunnel.relay.host_token = imgui.input_text(
+                    "Host Token", self._draft.tunnel.relay.host_token, imgui.InputTextFlags_.password.value
+                )
+                imgui.set_next_item_width(-120)
+                _, self._draft.tunnel.relay.host_id = imgui.input_text("Host ID", self._draft.tunnel.relay.host_id)
+                imgui.set_next_item_width(-120)
+                _, self._draft.server.bearer_token = imgui.input_text(
+                    "Bearer Token", self._draft.server.bearer_token, imgui.InputTextFlags_.password.value
+                )
+            elif self._draft.tunnel.mode == "cloudflare":
+                imgui.set_next_item_width(-120)
+                _, self._draft.tunnel.cloudflare.executable = imgui.input_text("cloudflared", self._draft.tunnel.cloudflare.executable)
+                imgui.set_next_item_width(-120)
+                _, self._draft.tunnel.cloudflare.token = imgui.input_text(
+                    "Tunnel Token", self._draft.tunnel.cloudflare.token, imgui.InputTextFlags_.password.value
+                )
+                imgui.set_next_item_width(-120)
+                _, self._draft.tunnel.cloudflare.public_url = imgui.input_text("固定 URL(可选)", self._draft.tunnel.cloudflare.public_url)
+            else:
+                imgui.text_colored(COL_MUTED, "仅监听本机 127.0.0.1，不暴露公网。")
+
+            imgui.separator()
+            imgui.push_style_color(imgui.Col_.border.value, COL_RELAY_MINT)
+            if imgui.button("保存并重连##pop_remote"):
+                if self._save_draft("远端穿透配置已保存，正在重连..."):
+                    self.runtime.trigger_restart_tunnel()
+                    imgui.close_current_popup()
+            imgui.pop_style_color(1)
+            imgui.same_line()
+            if imgui.button("取消##pop_remote"):
+                imgui.close_current_popup()
+            imgui.end_popup()
+
+        # 2. Blender CLI Popup
+        imgui.set_next_window_size(imgui.ImVec2(480.0, 0.0), imgui.Cond_.appearing.value)
+        if imgui.begin_popup("##popup_cfg_blender"):
+            imgui.text_colored(COL_BLENDER_ORANGE, "02 / Blender 引擎配置")
+            imgui.separator()
+            imgui.set_next_item_width(-110)
+            _, self._draft.compute.blender_exe = imgui.input_text(
+                "blender.exe", self._draft.compute.blender_exe
+            )
+            imgui.set_next_item_width(-110)
+            _, self._draft.compute.blender_max_concurrency = imgui.slider_int(
+                "最大并发数", self._draft.compute.blender_max_concurrency, 1, 8
+            )
+            imgui.text_colored(COL_MUTED, "提示：可填 blender.exe 完整路径或其所在安装目录。")
+            imgui.separator()
+            imgui.push_style_color(imgui.Col_.border.value, COL_BLENDER_ORANGE)
+            if imgui.button("保存并检测##pop_blender"):
+                if self._save_draft("Blender 配置已保存，正在检测版本..."):
+                    self.runtime.trigger_detect_blender()
+                    imgui.close_current_popup()
+            imgui.pop_style_color(1)
+            imgui.same_line()
+            if imgui.button("取消##pop_blender"):
+                imgui.close_current_popup()
+            imgui.end_popup()
+
+        # 3. Unity Bridge Popup
+        imgui.set_next_window_size(imgui.ImVec2(480.0, 0.0), imgui.Cond_.appearing.value)
+        if imgui.begin_popup("##popup_cfg_unity"):
+            imgui.text_colored(COL_UNITY_CYAN, "03 / Unity 编辑器配置")
+            imgui.separator()
+            imgui.set_next_item_width(-110)
+            _, self._draft.unity.mcp_url = imgui.input_text("Unity MCP URL", self._draft.unity.mcp_url)
+            imgui.set_next_item_width(-110)
+            _, self._draft.unity.editor_log_path = imgui.input_text("Editor.log", self._draft.unity.editor_log_path)
+            imgui.separator()
+            imgui.push_style_color(imgui.Col_.border.value, COL_UNITY_CYAN)
+            if imgui.button("保存并探测##pop_unity"):
+                if self._save_draft("Unity 配置已保存，正在探测连通性..."):
+                    self.runtime.trigger_probe_unity()
+                    imgui.close_current_popup()
+            imgui.pop_style_color(1)
+            imgui.same_line()
+            if imgui.button("打开 Editor.log##pop_unity"):
+                ok = self.runtime.open_editor_log()
+                self._toast("已打开 Editor.log" if ok else "未找到 Editor.log")
+            imgui.same_line()
+            if imgui.button("取消##pop_unity"):
+                imgui.close_current_popup()
+            imgui.end_popup()
 
     # -------------------- Bottom Instrument Footer --------------------
     def _render_footer(self, snap: StateSnapshot) -> None:
@@ -804,7 +964,6 @@ class MonitorApp:
             imgui.same_line()
             imgui.text_colored(COL_RELAY_MINT, f"   >> {self._toast_msg}")
 
-        # Right-side compact Token actions
         right_w = 196.0
         win_w = imgui.get_window_width()
         imgui.same_line(max(420.0, win_w - right_w - 20.0))
@@ -976,12 +1135,7 @@ class MonitorApp:
         imgui.push_style_color(imgui.Col_.button.value, imgui.ImVec4(0.14, 0.34, 0.25, 1.0))
         imgui.push_style_color(imgui.Col_.border.value, COL_RELAY_MINT)
         if imgui.button("保存并应用到 config.toml"):
-            try:
-                self.runtime.config_manager.replace(self._draft, persist=True)
-                self._draft_dirty = False
-                self._toast("配置已保存并生效")
-            except Exception as exc:
-                self._toast(f"保存失败: {exc}", duration=5.0)
+            self._save_draft("配置已保存并生效")
         imgui.pop_style_color(2)
 
         imgui.same_line()
@@ -1000,7 +1154,6 @@ class MonitorApp:
         imgui.separator()
 
         if imgui.begin_child("SettingsScroll", imgui.ImVec2(0, 0), imgui.ChildFlags_.borders.value):
-            # --- Security Allowed Roots ---
             if imgui.collapsing_header("安全目录白名单 (allowed_roots)", imgui.TreeNodeFlags_.default_open.value):
                 to_delete: list[str] = []
                 for alias, root_path in list(self._draft.security.allowed_roots.items()):
@@ -1035,7 +1188,6 @@ class MonitorApp:
                         self._new_root_path = ""
                         self._draft_dirty = True
 
-            # --- Compute (Blender & Python) ---
             if imgui.collapsing_header("Blender 与 Python 无头算力", imgui.TreeNodeFlags_.default_open.value):
                 ch, val = imgui.input_text("blender.exe 路径", self._draft.compute.blender_exe)
                 if ch:
@@ -1054,7 +1206,6 @@ class MonitorApp:
                     self._draft.compute.enable_python_eval = bv
                     self._draft_dirty = True
 
-            # --- Unity & Blender Live ---
             if imgui.collapsing_header("Unity 编排与可选 Live Blender", imgui.TreeNodeFlags_.default_open.value):
                 ch, val = imgui.input_text("本地 Unity MCP URL", self._draft.unity.mcp_url)
                 if ch:
@@ -1074,7 +1225,6 @@ class MonitorApp:
                         self._draft.blender_live.mcp_url = val
                         self._draft_dirty = True
 
-            # --- Tunnel Settings ---
             if imgui.collapsing_header("远端服务器穿透配置 (Relay / Cloudflare)", imgui.TreeNodeFlags_.default_open.value):
                 modes = ["local", "relay", "cloudflare"]
                 cur_idx = modes.index(self._draft.tunnel.mode) if self._draft.tunnel.mode in modes else 0
@@ -1118,16 +1268,42 @@ class MonitorApp:
         imgui.end_child()
 
 
+def _snap_to_pixel_grid(target_px: float, dpi_scale: float, grid: float = 12.0) -> float:
+    """Snap logical font size so (logical * dpi_scale) lands on an exact integer multiple of 12px."""
+    d = max(1.0, float(dpi_scale))
+    phys = max(grid, round((target_px * d) / grid) * grid)
+    return phys / d
+
+
 def _configure_pixel_fonts(app: MonitorApp, cfg: AppConfig) -> None:
     font_path = _find_pixel_font(cfg.ui.font_path)
     if font_path:
+        dpi_scale = 1.0
+        try:
+            dpi_scale = max(1.0, float(hello_imgui.dpi_window_size_factor()))
+        except Exception:
+            dpi_scale = 1.0
+
+        is_pixel_otf = "fusion-pixel" in Path(font_path).name.lower()
         params = hello_imgui.FontLoadingParams()
         params.inside_assets = False
-        # ImGui 1.93 dynamic sizing: load Fusion Pixel once and push exact pixel sizes (12px / body / 24px)
-        base_font = hello_imgui.load_font(font_path, float(cfg.ui.font_size), params)
-        app.font_body = (base_font, float(cfg.ui.font_size))
-        app.font_small = (base_font, 12.0)
-        app.font_title = (base_font, 24.0)
+        params.font_config.pixel_snap_h = True
+        if is_pixel_otf:
+            params.font_config.oversample_h = 1
+            params.font_config.oversample_v = 1
+            params.font_config.font_loader_flags = _FT_MONOCHROME | _FT_MONO_HINTING
+            small_sz = _snap_to_pixel_grid(12.0, dpi_scale, 12.0)
+            body_sz = _snap_to_pixel_grid(14.0 if dpi_scale >= 1.2 else 12.0, dpi_scale, 12.0)
+            title_sz = _snap_to_pixel_grid(24.0, dpi_scale, 12.0)
+        else:
+            small_sz = 13.0
+            body_sz = float(cfg.ui.font_size)
+            title_sz = 24.0
+
+        base_font = hello_imgui.load_font(font_path, body_sz, params)
+        app.font_body = (base_font, body_sz)
+        app.font_small = (base_font, small_sz)
+        app.font_title = (base_font, title_sz)
     else:
         hello_imgui.imgui_default_settings.load_default_font_with_font_awesome_icons()
 
@@ -1154,6 +1330,7 @@ def run_monitor_ui(runtime: HostRuntime) -> None:
     runner_params.fps_idling.enable_idling = False
 
     runner_params.callbacks.load_additional_fonts = lambda: _configure_pixel_fonts(app, cfg)
+    runner_params.callbacks.post_init = lambda: _apply_windows_window_icon(cfg.ui.window_title)
     runner_params.callbacks.show_gui = app.render_frame
 
     addons = immapp.AddOnsParams()

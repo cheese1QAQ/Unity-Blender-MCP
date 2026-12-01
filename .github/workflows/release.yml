@@ -30,6 +30,9 @@ jobs:
 
       - name: Build Unity-Blender-MCP.exe
         shell: pwsh
+        env:
+          WIN_SIGN_PFX_BASE64: ${{ secrets.WIN_SIGN_PFX_BASE64 }}
+          WIN_SIGN_PFX_PASSWORD: ${{ secrets.WIN_SIGN_PFX_PASSWORD }}
         run: .\host\scripts\build_windows.ps1
 
       - name: Smoke-test frozen executable
