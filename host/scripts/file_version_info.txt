@@ -1,8 +1,8 @@
 # UTF-8
 VSVersionInfo(
   ffi=FixedFileInfo(
-    filevers=(0, 1, 3, 0),
-    prodvers=(0, 1, 3, 0),
+    filevers=(0, 1, 4, 0),
+    prodvers=(0, 1, 4, 0),
     mask=0x3f,
     flags=0x0,
     OS=0x40004,
@@ -17,12 +17,12 @@ VSVersionInfo(
         '040904B0',
         [StringStruct('CompanyName', 'cheese1QAQ'),
         StringStruct('FileDescription', 'Unity-Blender-MCP Desktop Monitor & MCP Engine'),
-        StringStruct('FileVersion', '0.1.3.0'),
+        StringStruct('FileVersion', '0.1.4.0'),
         StringStruct('InternalName', 'Unity-Blender-MCP'),
         StringStruct('LegalCopyright', 'Copyright (c) 2026 cheese1QAQ (MIT License)'),
         StringStruct('OriginalFilename', 'Unity-Blender-MCP.exe'),
         StringStruct('ProductName', 'Unity-Blender-MCP'),
-        StringStruct('ProductVersion', '0.1.3')])
+        StringStruct('ProductVersion', '0.1.4')])
       ]),
     VarFileInfo([VarStruct('Translation', [1033, 1200])])
   ]

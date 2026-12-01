@@ -59,6 +59,8 @@ class RelayTunnelClient:
         self._inflight_tasks: dict[str, asyncio.Task[None]] = {}
         self._pending_reqs: dict[str, _PendingRequest] = {}
         self._reconnect_count = 0
+        self._last_pong_mono: float = 0.0
+        self._handshake_verified: bool = False
 
     async def start(self) -> None:
         if self._runner_task is not None and not self._runner_task.done():
@@ -124,11 +126,13 @@ class RelayTunnelClient:
                     close_timeout=5.0,
                 ) as ws:
                     attempt = 0
+                    self._handshake_verified = False
+                    self._last_pong_mono = time.monotonic()
+                    # Stay in 'connecting' until first real pong confirms live bidirectional tunnel!
                     self._state.update_tunnel(
                         mode="relay",
-                        state="connected",
+                        state="connecting",
                         public_url=public_url,
-                        last_heartbeat_ts=time.time(),
                         last_error="",
                     )
                     hb_task = asyncio.create_task(
@@ -168,10 +172,26 @@ class RelayTunnelClient:
 
     async def _heartbeat_loop(self, ws: Any, interval_sec: float) -> None:
         interval = max(5.0, float(interval_sec))
+        max_silence = max(20.0, interval * 2.5)
         while not self._stop_event.is_set():
             ts_ms = int(time.time() * 1000)
             await self._send_json(ws, {"type": "ping", "ts_ms": ts_ms})
-            await asyncio.sleep(interval)
+            # Wait briefly on first handshake, then check liveness every interval
+            wait_step = 4.0 if not self._handshake_verified else interval
+            await asyncio.sleep(wait_step)
+            silence = time.monotonic() - self._last_pong_mono
+            if (not self._handshake_verified and silence > 10.0) or silence > max_silence:
+                self._state.update_tunnel(
+                    mode="relay",
+                    state="disconnected",
+                    clear_rtt=True,
+                    last_error=f"Heartbeat pong timeout ({silence:.0f}s), reconnecting...",
+                )
+                try:
+                    await ws.close()
+                except Exception:
+                    pass
+                return
 
     async def _recv_loop(self, ws: Any) -> None:
         async for raw in ws:
@@ -185,12 +205,21 @@ class RelayTunnelClient:
             mtype = msg.get("type")
             if mtype == "ping":
                 await self._send_json(ws, {"type": "pong", "ts_ms": msg.get("ts_ms", 0)})
+                self._last_pong_mono = time.monotonic()
                 self._state.update_tunnel(last_heartbeat_ts=time.time())
             elif mtype == "pong":
                 sent_ms = msg.get("ts_ms")
                 now_ms = int(time.time() * 1000)
                 rtt = max(0.0, float(now_ms - int(sent_ms))) if sent_ms else None
-                self._state.update_tunnel(rtt_ms=rtt, last_heartbeat_ts=time.time())
+                self._last_pong_mono = time.monotonic()
+                self._handshake_verified = True
+                self._state.update_tunnel(
+                    mode="relay",
+                    state="connected",
+                    rtt_ms=rtt,
+                    last_heartbeat_ts=time.time(),
+                    last_error="",
+                )
             elif mtype == "req_start":
                 req_id = str(msg["req_id"])
                 self._pending_reqs[req_id] = _PendingRequest(

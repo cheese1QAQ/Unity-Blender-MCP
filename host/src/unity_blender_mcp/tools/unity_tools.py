@@ -614,6 +614,101 @@ class UnityOrchestrator:
             self._state.update_unity(status="online", last_check_ts=time.time(), last_error="")
             return {"types": types_list, "count": count, "result": payload}
 
+    # --- Tool 16b: unity_screenshot (Direct screenshot via Unity MCP manage_camera) ---
+    async def unity_screenshot(
+        self,
+        *,
+        camera: str | None = None,
+        max_resolution: int = 1280,
+        capture_source: str = "game_view",
+        view_target: str | None = None,
+        view_position: list[float] | None = None,
+        view_rotation: list[float] | None = None,
+    ) -> tuple[dict[str, Any], str | None, str | None]:
+        """Capture a screenshot directly from Unity MCP (manage_camera) and return (meta, b64, mime)."""
+        import base64
+        import io
+        from PIL import Image
+
+        args: dict[str, Any] = {
+            "action": "screenshot",
+            "include_image": True,
+            "max_resolution": max(256, min(int(max_resolution), 2048)),
+            "capture_source": capture_source,
+        }
+        if camera:
+            args["camera"] = camera
+        if view_target:
+            args["view_target"] = view_target
+        if view_position:
+            args["view_position"] = view_position
+        if view_rotation:
+            args["view_rotation"] = view_rotation
+
+        async with self.mutex.acquire("unity_screenshot"):
+            raw = await self.client.call_tool(
+                ("manage_camera", "capture_screenshot", "unity_screenshot"),
+                args,
+            )
+            self._state.update_unity(status="online", last_check_ts=time.time(), last_error="")
+
+        # 1. Check if Unity MCP directly returned an ImageContent block
+        if isinstance(raw, dict) and isinstance(raw.get("content"), list):
+            for block in raw["content"]:
+                if isinstance(block, dict) and block.get("type") == "image" and block.get("data"):
+                    b64 = str(block["data"])
+                    mime = str(block.get("mimeType") or block.get("mime_type") or "image/png")
+                    try:
+                        self._state.add_image_bytes(len(base64.b64decode(b64)))
+                    except Exception:
+                        pass
+                    return {"source": "unity_mcp_inline", "capture_source": capture_source}, b64, mime
+
+        payload = self._extract_result_payload(raw)
+        # 2. Check if payload embeds base64 image string or saved file path
+        data_dict = payload.get("data", payload) if isinstance(payload, dict) else {}
+        if isinstance(data_dict, dict):
+            for key in ("image_base64", "imageBase64", "base64", "image"):
+                val = data_dict.get(key)
+                if isinstance(val, str) and len(val) > 100:
+                    b64 = val.split(",", 1)[-1] if val.startswith("data:") else val
+                    mime = "image/jpeg" if "jpeg" in val[:40].lower() else "image/png"
+                    try:
+                        self._state.add_image_bytes(len(base64.b64decode(b64)))
+                    except Exception:
+                        pass
+                    return {"source": "unity_mcp_field", "capture_source": capture_source}, b64, mime
+
+            for pkey in ("path", "filePath", "file_path", "screenshot_path"):
+                fpath = data_dict.get(pkey)
+                if isinstance(fpath, str) and Path(fpath).is_file():
+                    with Image.open(fpath) as im:
+                        orig = list(im.size)
+                        if max(im.size) > max_resolution:
+                            scale = max_resolution / float(max(im.size))
+                            im = im.resize(
+                                (max(1, int(im.width * scale)), max(1, int(im.height * scale))),
+                                Image.Resampling.LANCZOS,
+                            )
+                        if im.mode not in ("RGB", "L"):
+                            im = im.convert("RGB")
+                        buf = io.BytesIO()
+                        im.save(buf, format="JPEG", quality=85, optimize=True)
+                        raw_bytes = buf.getvalue()
+                        self._state.add_image_bytes(len(raw_bytes))
+                        return (
+                            {
+                                "source": "unity_mcp_file",
+                                "original_size": orig,
+                                "returned_size": list(im.size),
+                                "bytes": len(raw_bytes),
+                            },
+                            base64.b64encode(raw_bytes).decode("ascii"),
+                            "image/jpeg",
+                        )
+
+        return {"source": "unity_mcp_raw", "result": payload}, None, None
+
     # --- Tool 17: unity_read_editor_log ---
     def unity_read_editor_log(
         self,

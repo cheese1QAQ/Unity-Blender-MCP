@@ -82,6 +82,9 @@ class BlenderPoolSnapshot:
     blender_exe: str = ""
     blender_version: str = ""
     active_scripts: list[str] = field(default_factory=list)
+    live_enabled: bool = False
+    live_status: str = "disabled"  # "disabled" | "online" | "offline"
+    live_scene: str = ""
 
 
 @dataclass
@@ -239,6 +242,9 @@ class RuntimeState:
         blender_exe: str | None = None,
         blender_version: str | None = None,
         active_scripts: list[str] | None = None,
+        live_enabled: bool | None = None,
+        live_status: str | None = None,
+        live_scene: str | None = None,
     ) -> None:
         with self._lock:
             if running_count is not None:
@@ -251,6 +257,12 @@ class RuntimeState:
                 self._blender.blender_version = blender_version
             if active_scripts is not None:
                 self._blender.active_scripts = list(active_scripts)
+            if live_enabled is not None:
+                self._blender.live_enabled = live_enabled
+            if live_status is not None:
+                self._blender.live_status = live_status
+            if live_scene is not None:
+                self._blender.live_scene = live_scene
 
     # --- Jobs ---
     def upsert_job(self, job: JobSnapshot) -> None:
@@ -399,6 +411,9 @@ class RuntimeState:
                     blender_exe=self._blender.blender_exe,
                     blender_version=self._blender.blender_version,
                     active_scripts=list(self._blender.active_scripts),
+                    live_enabled=self._blender.live_enabled,
+                    live_status=self._blender.live_status,
+                    live_scene=self._blender.live_scene,
                 ),
                 jobs=jobs,
                 audit_logs=list(self._audit_logs),

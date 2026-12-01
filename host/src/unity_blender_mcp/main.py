@@ -1,12 +1,14 @@
-"""Main entry point supporting Dear ImGui desktop monitor and --headless server mode."""
+"""Main entry point supporting Dear ImGui desktop monitor, --headless mode, and frozen sub-python execution."""
 
 from __future__ import annotations
 
 import argparse
 import os
+import runpy
 import signal
 import sys
 import time
+import traceback
 from pathlib import Path
 
 from .config import ConfigManager, load_config
@@ -21,6 +23,61 @@ def _ensure_std_streams() -> None:
         sys.stderr = open(os.devnull, "w", encoding="utf-8")
 
 
+def _maybe_run_internal_python(argv: list[str]) -> int | None:
+    """Support isolated child-process Python execution inside frozen PyInstaller .exe builds.
+
+    Invoked automatically by ComputeEngine when compute.python_exe is blank in frozen mode:
+      Unity-Blender-MCP.exe --exec-python-code "<code>"
+      Unity-Blender-MCP.exe --exec-python-file "<script.py>" [script_args...]
+    """
+    if not argv:
+        return None
+
+    mode = argv[0]
+    if mode == "--exec-python-code":
+        code = argv[1] if len(argv) > 1 else ""
+        sys.argv = ["-c", *argv[2:]]
+        try:
+            ns: dict[str, object] = {"__name__": "__main__"}
+            exec(compile(code, "<python_eval>", "exec"), ns)
+            sys.stdout.flush()
+            sys.stderr.flush()
+            return 0
+        except SystemExit as exc:
+            sys.stdout.flush()
+            sys.stderr.flush()
+            return int(exc.code) if isinstance(exc.code, int) else (0 if exc.code is None else 1)
+        except BaseException:
+            traceback.print_exc()
+            sys.stderr.flush()
+            return 1
+
+    if mode == "--exec-python-file":
+        if len(argv) < 2:
+            print("Missing script path for --exec-python-file", file=sys.stderr, flush=True)
+            return 2
+        script_path = argv[1]
+        sys.argv = [script_path, *argv[2:]]
+        script_dir = str(Path(script_path).resolve().parent)
+        if script_dir not in sys.path:
+            sys.path.insert(0, script_dir)
+        try:
+            runpy.run_path(script_path, run_name="__main__")
+            sys.stdout.flush()
+            sys.stderr.flush()
+            return 0
+        except SystemExit as exc:
+            sys.stdout.flush()
+            sys.stderr.flush()
+            return int(exc.code) if isinstance(exc.code, int) else (0 if exc.code is None else 1)
+        except BaseException:
+            traceback.print_exc()
+            sys.stderr.flush()
+            return 1
+
+    return None
+
+
 def _default_config_path() -> Path:
     if getattr(sys, "frozen", False):
         return Path(sys.executable).resolve().parent / "config.toml"
@@ -28,6 +85,11 @@ def _default_config_path() -> Path:
 
 
 def cli_main(argv: list[str] | None = None) -> int:
+    raw_argv = list(sys.argv[1:] if argv is None else argv)
+    internal_rc = _maybe_run_internal_python(raw_argv)
+    if internal_rc is not None:
+        return internal_rc
+
     _ensure_std_streams()
     parser = argparse.ArgumentParser(
         prog="unity-blender-mcp",
@@ -56,7 +118,7 @@ def cli_main(argv: list[str] | None = None) -> int:
         default=None,
         help="Override local server listen port",
     )
-    args = parser.parse_args(argv)
+    args = parser.parse_args(raw_argv)
 
     cfg_path: Path = args.config.resolve()
     cfg = load_config(cfg_path, create_if_missing=True)

@@ -62,10 +62,27 @@ class ComputeEngine:
                     return cand
         return p
 
-    def _resolve_python_exe(self) -> str:
+    def _build_python_file_cmd(self, script_path: Path, args: Sequence[str] | None) -> list[str]:
         cfg = self._get_config()
         raw = expand_env_path(cfg.compute.python_exe.strip())
-        return raw if raw else sys.executable
+        if raw:
+            cmd = [raw, "-u", str(script_path)]
+        elif getattr(sys, "frozen", False):
+            cmd = [sys.executable, "--exec-python-file", str(script_path)]
+        else:
+            cmd = [sys.executable, "-u", str(script_path)]
+        if args:
+            cmd.extend(str(a) for a in args)
+        return cmd
+
+    def _build_python_eval_cmd(self, code: str) -> list[str]:
+        cfg = self._get_config()
+        raw = expand_env_path(cfg.compute.python_exe.strip())
+        if raw:
+            return [raw, "-u", "-c", code]
+        if getattr(sys, "frozen", False):
+            return [sys.executable, "--exec-python-code", code]
+        return [sys.executable, "-u", "-c", code]
 
     async def detect_blender_version(self) -> str:
         """Run `blender --version` safely with stdin=DEVNULL and cache into RuntimeState."""
@@ -197,10 +214,7 @@ class ComputeEngine:
         else:
             work_dir = resolved.path_real.parent
 
-        py_exe = self._resolve_python_exe()
-        cmd = [py_exe, "-u", str(resolved.path_real)]
-        if args:
-            cmd.extend(str(a) for a in args)
+        cmd = self._build_python_file_cmd(resolved.path_real, args)
 
         job_id = self._jobs.submit_subprocess(
             kind="python",
@@ -236,8 +250,7 @@ class ComputeEngine:
             roots = sandbox.roots
             work_dir = next(iter(roots.values())) if roots else None
 
-        py_exe = self._resolve_python_exe()
-        cmd = [py_exe, "-u", "-c", code]
+        cmd = self._build_python_eval_cmd(code)
         job_id = self._jobs.submit_subprocess(
             kind="python_eval",
             target=code.strip().splitlines()[0][:60] if code.strip() else "<empty>",

@@ -36,6 +36,19 @@ class HostRuntime:
         self._stop_event = threading.Event()
         self._ready_event = threading.Event()
         self._tunnel_controller: Any = None  # Attached dynamically (Cloudflare / Relay)
+        self._last_tunnel_sig: str = self._tunnel_signature(config_manager.get())
+        self.config_manager.add_listener(self._on_config_changed)
+
+    @staticmethod
+    def _tunnel_signature(cfg: AppConfig) -> str:
+        return cfg.tunnel.model_dump_json()
+
+    def _on_config_changed(self, cfg: AppConfig) -> None:
+        sig = self._tunnel_signature(cfg)
+        if sig != self._last_tunnel_sig:
+            self._last_tunnel_sig = sig
+            self.trigger_restart_tunnel()
+        self.trigger_probe_blender_live()
 
     def start(self) -> None:
         if self._thread is not None and self._thread.is_alive():
@@ -101,7 +114,7 @@ class HostRuntime:
             )
 
         bg_tasks = [
-            asyncio.create_task(self._startup_probes(), name="startup-probes"),
+            asyncio.create_task(self._health_watcher(), name="health-watcher"),
             asyncio.create_task(self._metrics_sampler(), name="metrics-sampler"),
         ]
 
@@ -122,16 +135,25 @@ class HostRuntime:
             await self.engine.jobs.kill_all()
             self.state.set_server(status="stopped")
 
-    async def _startup_probes(self) -> None:
+    async def _health_watcher(self) -> None:
+        """Periodically verify Blender CLI, Live Blender MCP, and Unity MCP so LED lamps never go stale."""
         await asyncio.sleep(0.3)
         try:
             await self.engine.compute.detect_blender_version()
         except Exception:
             pass
-        try:
-            await self.engine.unity.probe_health()
-        except Exception:
-            pass
+        while not self._stop_event.is_set():
+            try:
+                await self.engine.blender_live.probe_health()
+            except Exception:
+                pass
+            try:
+                # Only probe Unity when mutex is idle so we never queue behind heavy jobs
+                if not self.state.snapshot().unity.lock_holder:
+                    await self.engine.unity.probe_health()
+            except Exception:
+                pass
+            await asyncio.sleep(10.0)
 
     async def _metrics_sampler(self) -> None:
         while not self._stop_event.is_set():
@@ -172,6 +194,10 @@ class HostRuntime:
 
     def trigger_detect_blender(self) -> None:
         self._submit(self.engine.compute.detect_blender_version())
+        self._submit(self.engine.blender_live.probe_health())
+
+    def trigger_probe_blender_live(self) -> None:
+        self._submit(self.engine.blender_live.probe_health())
 
     def trigger_restart_tunnel(self) -> None:
         if self._tunnel_controller is not None:

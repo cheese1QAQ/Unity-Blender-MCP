@@ -65,7 +65,7 @@ class MCPHostEngine:
             self.jobs,
             compute_runner=self.compute,
         )
-        self.blender_live = BlenderLiveBridge(self.config_manager.get)
+        self.blender_live = BlenderLiveBridge(self.config_manager.get, state)
 
         self.state.set_server(
             status="starting",
@@ -564,6 +564,48 @@ class MCPHostEngine:
             )
 
         @mcp.tool(
+            name="unity_screenshot",
+            description=(
+                "Capture a screenshot directly from Unity Editor via Unity MCP manage_camera "
+                "and return native MCP ImageContent (no workspace write needed)."
+            ),
+        )
+        async def tool_unity_screenshot(
+            camera: str | None = None,
+            max_resolution: int = 1280,
+            capture_source: str = "game_view",
+            view_target: str | None = None,
+            view_position: list[float] | None = None,
+            view_rotation: list[float] | None = None,
+        ) -> list[TextContent | ImageContent]:
+            async def _fn() -> list[TextContent | ImageContent]:
+                meta, b64, mime = await self.unity.unity_screenshot(
+                    camera=camera,
+                    max_resolution=max_resolution,
+                    capture_source=capture_source,
+                    view_target=view_target,
+                    view_position=view_position,
+                    view_rotation=view_rotation,
+                )
+                blocks: list[TextContent | ImageContent] = [
+                    TextContent(type="text", text=json.dumps(meta, ensure_ascii=False))
+                ]
+                if b64 and mime:
+                    blocks.append(ImageContent(type="image", data=b64, mime_type=mime))
+                return blocks
+
+            return await self._run_audited(
+                "unity_screenshot",
+                {
+                    "camera": camera,
+                    "max_resolution": max_resolution,
+                    "capture_source": capture_source,
+                    "view_target": view_target,
+                },
+                _fn,
+            )
+
+        @mcp.tool(
             name="unity_read_editor_log",
             description=(
                 "Directly read Windows %LOCALAPPDATA%/Unity/Editor/Editor.log with regex filtering "
@@ -675,22 +717,27 @@ class MCPHostEngine:
 
         @mcp.tool(
             name="blender_live_look",
-            description="Optional passthrough: capture viewport look from a local interactive Blender MCP session.",
+            description="Optional passthrough: capture viewport screenshot from a local interactive Blender MCP session and return MCP ImageContent.",
         )
         async def tool_blender_live_look(
             camera_name: str | None = None,
             shading: str = "SOLID",
-        ) -> str:
-            async def _fn() -> str:
-                args: dict[str, Any] = {"shading": shading}
-                if camera_name:
-                    args["camera_name"] = camera_name
-                res = await self.blender_live.call_tool("look", args)
-                return json.dumps(res, ensure_ascii=False)
+            max_size: int = 1280,
+        ) -> list[TextContent | ImageContent]:
+            async def _fn() -> list[TextContent | ImageContent]:
+                meta, b64, mime = await self.blender_live.capture_viewport_image(
+                    max_size=max_size, camera_name=camera_name, shading=shading
+                )
+                blocks: list[TextContent | ImageContent] = [
+                    TextContent(type="text", text=json.dumps(meta, ensure_ascii=False))
+                ]
+                if b64 and mime:
+                    blocks.append(ImageContent(type="image", data=b64, mime_type=mime))
+                return blocks
 
             return await self._run_audited(
                 "blender_live_look",
-                {"camera_name": camera_name, "shading": shading},
+                {"camera_name": camera_name, "shading": shading, "max_size": max_size},
                 _fn,
             )
 

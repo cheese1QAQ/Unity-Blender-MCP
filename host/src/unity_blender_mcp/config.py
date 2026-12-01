@@ -76,8 +76,8 @@ class UnityConfig(BaseModel):
 
 class BlenderLiveConfig(BaseModel):
     enabled: bool = False
-    mcp_url: str = "http://127.0.0.1:9876/mcp"
-    timeout_sec: float = Field(default=30.0, ge=2.0, le=300.0)
+    mcp_url: str = "tcp://127.0.0.1:9876"
+    timeout_sec: float = 30.0
 
 
 class CloudflareTunnelConfig(BaseModel):

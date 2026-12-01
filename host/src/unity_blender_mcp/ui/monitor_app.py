@@ -15,6 +15,7 @@ from .. import __version__
 from ..config import AppConfig
 from ..runtime import HostRuntime
 from ..state import StateSnapshot
+from .file_dialogs import AsyncDialogPicker
 
 # ==================== 3D Viewport Pixel Workbench Palette ====================
 COL_BG_CANVAS = imgui.ImVec4(0.102, 0.110, 0.125, 1.0)      # #1A1C20
@@ -380,6 +381,52 @@ class MonitorApp:
         self._new_root_alias: str = ""
         self._new_root_path: str = ""
         self._draft_dirty: bool = False
+        self._picker = AsyncDialogPicker()
+
+    @staticmethod
+    def _derive_workspace_alias(folder_path: str, existing: dict[str, str]) -> str:
+        import re
+
+        base = Path(folder_path).name or "workspace"
+        clean = re.sub(r"[^A-Za-z0-9_.-]+", "_", base).strip("_") or "workspace"
+        if clean not in existing:
+            return clean
+        for i in range(2, 99):
+            cand = f"{clean}_{i}"
+            if cand not in existing:
+                return cand
+        return f"{clean}_{int(time.time()) % 1000}"
+
+    def _poll_picker_results(self) -> None:
+        for key, chosen in self._picker.drain():
+            if key == "overview_add_workspace":
+                self._reload_draft()
+                alias = self._derive_workspace_alias(chosen, self._draft.security.allowed_roots)
+                self._draft.security.allowed_roots[alias] = chosen
+                self._save_draft(f"已添加工作区 @{alias} 并保存生效")
+            elif key == "settings_new_workspace":
+                self._new_root_path = chosen
+                if not self._new_root_alias.strip():
+                    self._new_root_alias = self._derive_workspace_alias(
+                        chosen, self._draft.security.allowed_roots
+                    )
+                self._draft_dirty = True
+            elif key.startswith("settings_root:"):
+                alias = key.split(":", 1)[1]
+                self._draft.security.allowed_roots[alias] = chosen
+                self._save_draft(f"已更新工作区 @{alias}")
+            elif key == "blender_exe":
+                self._draft.compute.blender_exe = chosen
+                self._draft_dirty = True
+            elif key == "python_exe":
+                self._draft.compute.python_exe = chosen
+                self._draft_dirty = True
+            elif key == "editor_log":
+                self._draft.unity.editor_log_path = chosen
+                self._draft_dirty = True
+            elif key == "cloudflared_exe":
+                self._draft.tunnel.cloudflare.executable = chosen
+                self._draft_dirty = True
 
     def _toast(self, msg: str, duration: float = 3.0) -> None:
         self._toast_msg = msg
@@ -390,6 +437,15 @@ class MonitorApp:
         self._draft_dirty = False
 
     def _save_draft(self, toast_msg: str = "配置已保存并生效") -> bool:
+        # Auto-commit pending workspace folder input if user typed it and clicked Save directly
+        pending_path = self._new_root_path.strip()
+        if pending_path:
+            pending_alias = self._new_root_alias.strip().lstrip("@") or self._derive_workspace_alias(
+                pending_path, self._draft.security.allowed_roots
+            )
+            self._draft.security.allowed_roots[pending_alias] = pending_path
+            self._new_root_alias = ""
+            self._new_root_path = ""
         try:
             self.runtime.config_manager.replace(self._draft, persist=True)
             self._draft_dirty = False
@@ -411,6 +467,7 @@ class MonitorApp:
             _apply_workbench_style()
             self._style_applied = True
 
+        self._poll_picker_results()
         snap = self.runtime.state.snapshot()
         dl = imgui.get_window_draw_list()
         win_pos = imgui.get_window_pos()
@@ -580,26 +637,37 @@ class MonitorApp:
             self._reload_draft()
             imgui.open_popup("##popup_cfg_remote")
 
-        # --- Card 2: Blender CLI Status Lamp ---
+        # --- Card 2: Blender CLI + Live MCP Status Lamp ---
         b = snap.blender
         missing_blender = bool(b.blender_version) and b.blender_version.startswith(("not", "error"))
-        if missing_blender:
+        live_tag = ""
+        if b.live_enabled:
+            if b.live_status == "online":
+                live_tag = f"Live: ONLINE ({b.live_scene or '9876'})"
+            else:
+                live_tag = "Live: OFFLINE"
+
+        if missing_blender and not (b.live_enabled and b.live_status == "online"):
             b_col, b_pulse, b_word = COL_LED_RED, False, "MISSING"
             b_line1 = "未找到 blender.exe"
-            b_line2 = "点右下角 [配置] 填写路径"
+            b_line2 = live_tag or "点右下角 [配置] 浏览选择路径"
         elif b.running_count >= b.max_concurrency:
             b_col, b_pulse, b_word = COL_LED_AMBER, True, "FULL"
             b_line1 = f"满载运行 {b.running_count} / {b.max_concurrency}"
-            b_line2 = b.active_scripts[0] if b.active_scripts else "等待并发槽位释放"
+            b_line2 = live_tag or (b.active_scripts[0] if b.active_scripts else "等待并发槽位释放")
         elif b.running_count > 0:
             b_col, b_pulse, b_word = COL_LED_CYAN, True, "RUNNING"
             b_line1 = f"无头建模中 {b.running_count} / {b.max_concurrency}"
-            b_line2 = b.active_scripts[0] if b.active_scripts else "Blender CLI 执行中"
+            b_line2 = live_tag or (b.active_scripts[0] if b.active_scripts else "Blender CLI 执行中")
+        elif b.live_enabled and b.live_status != "online":
+            b_col, b_pulse, b_word = COL_LED_AMBER, False, "CLI OK"
+            b_line1 = (b.blender_version or "无头就绪")[:28]
+            b_line2 = "Live Blender MCP 未连通"
         else:
             b_col, b_pulse, b_word = COL_LED_GREEN, False, "READY"
             ver_short = b.blender_version if b.blender_version else "待检测版本"
             b_line1 = ver_short[:28]
-            b_line2 = f"算力池待命 · 0 / {b.max_concurrency} 槽位"
+            b_line2 = live_tag if live_tag else f"算力池待命 · 0 / {b.max_concurrency} 槽位"
 
         b_act, b_cfg = self._draw_status_lamp_card(
             dl,
@@ -816,25 +884,42 @@ class MonitorApp:
     def _draw_quick_guide_card(
         self, dl: imgui.ImDrawList, x: float, y: float, w: float, h: float
     ) -> None:
-        """Concise 3-step usage guide card aligned directly beneath the 3 status lamps."""
-        _draw_pixel_hardware_card(dl, x, y, w, h, COL_GUIDE_INDIGO, hovered=False)
+        """Concise 3-step usage guide card with one-click Workspace Folder browser."""
+        cur_roots = self.runtime.config_manager.get().security.allowed_roots
+        accent = COL_LED_AMBER if not cur_roots else COL_GUIDE_INDIGO
+        _draw_pixel_hardware_card(dl, x, y, w, h, accent, hovered=False)
 
         imgui.set_cursor_screen_pos(imgui.ImVec2(x + 16.0, y + 12.0))
         ps = self._push_font(self.font_small)
-        imgui.text_colored(COL_GUIDE_INDIGO, "04 / QUICK START · 快速上手")
+        if not cur_roots:
+            imgui.text_colored(COL_LED_AMBER, "04 / QUICK START · ⚠ 尚未设置工作区目录（AI 暂无法读写文件/截图）")
+        else:
+            names = ", ".join(f"@{k}" for k in list(cur_roots.keys())[:4])
+            imgui.text_colored(COL_GUIDE_INDIGO, f"04 / QUICK START · 已挂载工作区 ({len(cur_roots)}): {names}")
         if ps:
             imgui.pop_font()
 
+        # One-click browse button in top-right of guide card
+        ps_btn = self._push_font(self.font_small)
+        btn_w = 138.0
+        imgui.set_cursor_screen_pos(imgui.ImVec2(x + w - btn_w - 14.0, y + 8.0))
+        imgui.push_style_color(imgui.Col_.border.value, COL_LED_AMBER if not cur_roots else COL_RELAY_MINT)
+        if imgui.button("+ 浏览添加工作区##ov_add_ws", imgui.ImVec2(btn_w, 22.0)):
+            self._picker.pick_folder("overview_add_workspace", "选择 AI 可读写的工作区目录（如 Unity 工程根目录）")
+        imgui.pop_style_color(1)
+        if ps_btn:
+            imgui.pop_font()
+
         steps = [
-            ("1. 配节点", "点上方各卡片右下角 [配置] 填好远端隧道 / blender.exe / Unity 地址，并在 [设置] 添加项目白名单目录。"),
-            ("2. 看绿灯", "远端服务器绿灯 (或本地 LOCAL)、Blender 绿灯 READY、Unity 打开工程并运行插件亮绿灯 ONLINE。"),
+            ("1. 设工作区", "点右上角 [+ 浏览添加工作区] 选定项目文件夹，再点上方各卡片右下角 [配置] 浏览选定路径。"),
+            ("2. 看状态灯", "远端服务器绿灯 (或本地 LOCAL)、Blender 绿灯 READY、Unity 打开工程并运行插件亮绿灯 ONLINE。"),
             ("3. 连 Agent", "点下方 [复制 MCP 地址] 与右下角 [复制 Token]，填入 AI 客户端 Header (Authorization: Bearer <Token>)。"),
         ]
-        row_y = y + 34.0
+        row_y = y + 36.0
         for badge, desc in steps:
             imgui.set_cursor_screen_pos(imgui.ImVec2(x + 16.0, row_y))
             imgui.text_colored(COL_RELAY_MINT, badge)
-            imgui.set_cursor_screen_pos(imgui.ImVec2(x + 106.0, row_y))
+            imgui.set_cursor_screen_pos(imgui.ImVec2(x + 108.0, row_y))
             imgui.text_colored(COL_TEXT, desc)
             row_y += 26.0
 
@@ -868,8 +953,11 @@ class MonitorApp:
                     "Bearer Token", self._draft.server.bearer_token, imgui.InputTextFlags_.password.value
                 )
             elif self._draft.tunnel.mode == "cloudflare":
-                imgui.set_next_item_width(-120)
+                imgui.set_next_item_width(-180)
                 _, self._draft.tunnel.cloudflare.executable = imgui.input_text("cloudflared", self._draft.tunnel.cloudflare.executable)
+                imgui.same_line()
+                if imgui.button("浏览##pop_cf"):
+                    self._picker.pick_file("cloudflared_exe", "选择 cloudflared.exe", "Executable (*.exe)|*.exe|All files (*.*)|*.*")
                 imgui.set_next_item_width(-120)
                 _, self._draft.tunnel.cloudflare.token = imgui.input_text(
                     "Tunnel Token", self._draft.tunnel.cloudflare.token, imgui.InputTextFlags_.password.value
@@ -891,24 +979,36 @@ class MonitorApp:
                 imgui.close_current_popup()
             imgui.end_popup()
 
-        # 2. Blender CLI Popup
-        imgui.set_next_window_size(imgui.ImVec2(480.0, 0.0), imgui.Cond_.appearing.value)
+        # 2. Blender CLI + Live MCP Popup
+        imgui.set_next_window_size(imgui.ImVec2(530.0, 0.0), imgui.Cond_.appearing.value)
         if imgui.begin_popup("##popup_cfg_blender"):
-            imgui.text_colored(COL_BLENDER_ORANGE, "02 / Blender 引擎配置")
+            imgui.text_colored(COL_BLENDER_ORANGE, "02 / Blender 无头 CLI 与 Live MCP 配置")
             imgui.separator()
-            imgui.set_next_item_width(-110)
+            imgui.set_next_item_width(-175)
             _, self._draft.compute.blender_exe = imgui.input_text(
                 "blender.exe", self._draft.compute.blender_exe
             )
-            imgui.set_next_item_width(-110)
+            imgui.same_line()
+            if imgui.button("浏览##pop_bld"):
+                self._picker.pick_file("blender_exe", "选择 blender.exe", "Blender (blender.exe)|blender.exe|Executable (*.exe)|*.exe|All files (*.*)|*.*")
+            imgui.set_next_item_width(-175)
             _, self._draft.compute.blender_max_concurrency = imgui.slider_int(
                 "最大并发数", self._draft.compute.blender_max_concurrency, 1, 8
             )
-            imgui.text_colored(COL_MUTED, "提示：可填 blender.exe 完整路径或其所在安装目录。")
+            imgui.separator()
+            _, self._draft.blender_live.enabled = imgui.checkbox(
+                "启用实时 Blender MCP 插件透传 (默认 tcp://127.0.0.1:9876)",
+                self._draft.blender_live.enabled,
+            )
+            if self._draft.blender_live.enabled:
+                imgui.set_next_item_width(-175)
+                _, self._draft.blender_live.mcp_url = imgui.input_text(
+                    "Live 地址", self._draft.blender_live.mcp_url
+                )
             imgui.separator()
             imgui.push_style_color(imgui.Col_.border.value, COL_BLENDER_ORANGE)
             if imgui.button("保存并检测##pop_blender"):
-                if self._save_draft("Blender 配置已保存，正在检测版本..."):
+                if self._save_draft("Blender 配置已保存，正在检测 CLI 与 Live 状态..."):
                     self.runtime.trigger_detect_blender()
                     imgui.close_current_popup()
             imgui.pop_style_color(1)
@@ -918,14 +1018,17 @@ class MonitorApp:
             imgui.end_popup()
 
         # 3. Unity Bridge Popup
-        imgui.set_next_window_size(imgui.ImVec2(480.0, 0.0), imgui.Cond_.appearing.value)
+        imgui.set_next_window_size(imgui.ImVec2(520.0, 0.0), imgui.Cond_.appearing.value)
         if imgui.begin_popup("##popup_cfg_unity"):
             imgui.text_colored(COL_UNITY_CYAN, "03 / Unity 编辑器配置")
             imgui.separator()
-            imgui.set_next_item_width(-110)
+            imgui.set_next_item_width(-175)
             _, self._draft.unity.mcp_url = imgui.input_text("Unity MCP URL", self._draft.unity.mcp_url)
-            imgui.set_next_item_width(-110)
+            imgui.set_next_item_width(-175)
             _, self._draft.unity.editor_log_path = imgui.input_text("Editor.log", self._draft.unity.editor_log_path)
+            imgui.same_line()
+            if imgui.button("浏览##pop_ulog"):
+                self._picker.pick_file("editor_log", "选择 Unity Editor.log", "Log files (*.log)|*.log|All files (*.*)|*.*")
             imgui.separator()
             imgui.push_style_color(imgui.Col_.border.value, COL_UNITY_CYAN)
             if imgui.button("保存并探测##pop_unity"):
@@ -1154,73 +1257,100 @@ class MonitorApp:
         imgui.separator()
 
         if imgui.begin_child("SettingsScroll", imgui.ImVec2(0, 0), imgui.ChildFlags_.borders.value):
-            if imgui.collapsing_header("安全目录白名单 (allowed_roots)", imgui.TreeNodeFlags_.default_open.value):
+            if imgui.collapsing_header("工作区目录（AI 可读写文件夹，添加/删除自动保存）", imgui.TreeNodeFlags_.default_open.value):
                 to_delete: list[str] = []
                 for alias, root_path in list(self._draft.security.allowed_roots.items()):
                     imgui.push_id(f"root_{alias}")
                     imgui.text_colored(COL_UNITY_CYAN, f"@{alias}")
                     imgui.same_line(130)
-                    imgui.set_next_item_width(480)
+                    imgui.set_next_item_width(440)
                     changed, new_val = imgui.input_text("##path", root_path)
                     if changed:
                         self._draft.security.allowed_roots[alias] = new_val
                         self._draft_dirty = True
                     imgui.same_line()
+                    if imgui.small_button("浏览"):
+                        self._picker.pick_folder(f"settings_root:{alias}", f"重新选择 @{alias} 工作区目录", root_path)
+                    imgui.same_line()
                     if imgui.small_button("删除"):
                         to_delete.append(alias)
                     imgui.pop_id()
-                for alias in to_delete:
-                    del self._draft.security.allowed_roots[alias]
-                    self._draft_dirty = True
+                if to_delete:
+                    for alias in to_delete:
+                        del self._draft.security.allowed_roots[alias]
+                    self._save_draft("已删除工作区目录并保存生效")
 
                 imgui.set_next_item_width(120)
                 _, self._new_root_alias = imgui.input_text_with_hint("##new_alias", "别名如 project", self._new_root_alias)
                 imgui.same_line()
-                imgui.set_next_item_width(420)
-                _, self._new_root_path = imgui.input_text_with_hint("##new_path", "宿主机绝对路径如 E:/MyUnityProj", self._new_root_path)
+                imgui.set_next_item_width(370)
+                _, self._new_root_path = imgui.input_text_with_hint("##new_path", "点右侧 [浏览] 选择工作区目录", self._new_root_path)
                 imgui.same_line()
-                if imgui.button("添加白名单目录"):
-                    al = self._new_root_alias.strip().lstrip("@")
+                if imgui.button("浏览##new_ws"):
+                    self._picker.pick_folder("settings_new_workspace", "选择工作区目录")
+                imgui.same_line()
+                imgui.push_style_color(imgui.Col_.border.value, COL_RELAY_MINT)
+                if imgui.button("添加并保存"):
                     rp = self._new_root_path.strip()
-                    if al and rp:
+                    if rp:
+                        al = self._new_root_alias.strip().lstrip("@") or self._derive_workspace_alias(
+                            rp, self._draft.security.allowed_roots
+                        )
                         self._draft.security.allowed_roots[al] = rp
                         self._new_root_alias = ""
                         self._new_root_path = ""
-                        self._draft_dirty = True
+                        self._save_draft(f"已添加工作区 @{al} 并保存生效")
+                    else:
+                        self._toast("请先点 [浏览] 选择一个文件夹")
+                imgui.pop_style_color(1)
 
             if imgui.collapsing_header("Blender 与 Python 无头算力", imgui.TreeNodeFlags_.default_open.value):
+                imgui.set_next_item_width(480)
                 ch, val = imgui.input_text("blender.exe 路径", self._draft.compute.blender_exe)
                 if ch:
                     self._draft.compute.blender_exe = val
                     self._draft_dirty = True
+                imgui.same_line()
+                if imgui.small_button("浏览##set_bld"):
+                    self._picker.pick_file("blender_exe", "选择 blender.exe", "Blender (blender.exe)|blender.exe|Executable (*.exe)|*.exe|All files (*.*)|*.*")
                 ch, iv = imgui.slider_int("Blender 最大并发数", self._draft.compute.blender_max_concurrency, 1, 8)
                 if ch:
                     self._draft.compute.blender_max_concurrency = iv
                     self._draft_dirty = True
-                ch, val = imgui.input_text("受控 Python 解释器 (留空=当前)", self._draft.compute.python_exe)
+                imgui.set_next_item_width(480)
+                ch, val = imgui.input_text("自定义 Python (留空=内置3.12)", self._draft.compute.python_exe)
                 if ch:
                     self._draft.compute.python_exe = val
                     self._draft_dirty = True
+                imgui.same_line()
+                if imgui.small_button("浏览##set_py"):
+                    self._picker.pick_file("python_exe", "选择 python.exe", "Python (python.exe)|python.exe|Executable (*.exe)|*.exe|All files (*.*)|*.*")
                 ch, bv = imgui.checkbox("允许远程调用 python_eval", self._draft.compute.enable_python_eval)
                 if ch:
                     self._draft.compute.enable_python_eval = bv
                     self._draft_dirty = True
 
-            if imgui.collapsing_header("Unity 编排与可选 Live Blender", imgui.TreeNodeFlags_.default_open.value):
+            if imgui.collapsing_header("Unity 编排与实时 Blender MCP", imgui.TreeNodeFlags_.default_open.value):
+                imgui.set_next_item_width(480)
                 ch, val = imgui.input_text("本地 Unity MCP URL", self._draft.unity.mcp_url)
                 if ch:
                     self._draft.unity.mcp_url = val
                     self._draft_dirty = True
+                imgui.set_next_item_width(480)
                 ch, val = imgui.input_text("Unity Editor.log 路径", self._draft.unity.editor_log_path)
                 if ch:
                     self._draft.unity.editor_log_path = val
                     self._draft_dirty = True
-                ch, bv = imgui.checkbox("启用交互式 Blender Live MCP 透传", self._draft.blender_live.enabled)
+                imgui.same_line()
+                if imgui.small_button("浏览##set_ulog"):
+                    self._picker.pick_file("editor_log", "选择 Unity Editor.log", "Log files (*.log)|*.log|All files (*.*)|*.*")
+                ch, bv = imgui.checkbox("启用实时 Blender MCP 插件透传 (默认 tcp://127.0.0.1:9876)", self._draft.blender_live.enabled)
                 if ch:
                     self._draft.blender_live.enabled = bv
                     self._draft_dirty = True
                 if self._draft.blender_live.enabled:
-                    ch, val = imgui.input_text("Blender Live MCP URL", self._draft.blender_live.mcp_url)
+                    imgui.set_next_item_width(480)
+                    ch, val = imgui.input_text("Blender Live 地址", self._draft.blender_live.mcp_url)
                     if ch:
                         self._draft.blender_live.mcp_url = val
                         self._draft_dirty = True
