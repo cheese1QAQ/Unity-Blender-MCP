@@ -1,0 +1,116 @@
+name: Release (Windows Host + Relay Binaries)
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Release tag name (e.g. v0.1.0)"
+        required: true
+        type: string
+
+permissions:
+  contents: write
+
+jobs:
+  build-windows-host:
+    name: Build Windows Host (x64 ZIP)
+    runs-on: windows-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@v5
+        with:
+          enable-cache: true
+
+      - name: Build Unity-Blender-MCP.exe
+        shell: pwsh
+        run: .\host\scripts\build_windows.ps1
+
+      - name: Smoke-test frozen executable
+        shell: pwsh
+        run: |
+          $exe = Resolve-Path ".\host\dist\Unity-Blender-MCP\Unity-Blender-MCP.exe"
+          $cfg = Join-Path $env:TEMP "release_smoke_config.toml"
+          if (Test-Path $cfg) { Remove-Item $cfg -Force }
+          $proc = Start-Process -FilePath $exe -ArgumentList "--headless","--port","18778","--config",$cfg -PassThru
+          $ok = $false
+          for ($i = 0; $i -lt 40; $i++) {
+            Start-Sleep -Milliseconds 300
+            try {
+              $resp = Invoke-RestMethod -Uri "http://127.0.0.1:18778/healthz" -TimeoutSec 2
+              if ($resp.ok -eq $true) { $ok = $true; break }
+            } catch {}
+          }
+          if (-not $proc.HasExited) { Stop-Process -Id $proc.Id -Force }
+          if (-not $ok) { throw "Release binary smoke test failed" }
+
+      - name: Package release ZIP
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force -Path .\release-assets | Out-Null
+          Compress-Archive -Path .\host\dist\Unity-Blender-MCP\* -DestinationPath .\release-assets\Unity-Blender-MCP-windows-x64.zip -Force
+
+      - name: Upload Windows asset
+        uses: actions/upload-artifact@v4
+        with:
+          name: release-windows
+          path: release-assets/Unity-Blender-MCP-windows-x64.zip
+
+  build-relay-linux:
+    name: Build Go Relay Static Binaries (linux/amd64 & linux/arm64)
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Go 1.23
+        uses: actions/setup-go@v5
+        with:
+          go-version: "1.23"
+
+      - name: Cross-compile Relay binaries
+        working-directory: relay
+        run: |
+          mkdir -p ../release-assets
+          go mod tidy
+          for ARCH in amd64 arm64; do
+            STAGE="../build-relay-$ARCH"
+            mkdir -p "$STAGE"
+            CGO_ENABLED=0 GOOS=linux GOARCH="$ARCH" go build -trimpath -ldflags="-s -w" -o "$STAGE/relay" ./cmd/relay
+            cp .env.example Caddyfile docker-compose.yml Dockerfile DEPLOY.md "$STAGE/"
+            cp -r systemd "$STAGE/"
+            tar -czf "../release-assets/unity-blender-mcp-relay-linux-${ARCH}.tar.gz" -C "$STAGE" .
+          done
+
+      - name: Upload Relay assets
+        uses: actions/upload-artifact@v4
+        with:
+          name: release-relay
+          path: release-assets/*.tar.gz
+
+  publish-release:
+    name: Publish GitHub Release
+    needs: [build-windows-host, build-relay-linux]
+    runs-on: ubuntu-latest
+    steps:
+      - name: Download all release assets
+        uses: actions/download-artifact@v4
+        with:
+          path: dist-all
+          merge-multiple: true
+
+      - name: Generate SHA256SUMS.txt
+        working-directory: dist-all
+        run: sha256sum * > SHA256SUMS.txt
+
+      - name: Create GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ inputs.tag || github.ref_name }}
+          generate_release_notes: true
+          files: dist-all/*

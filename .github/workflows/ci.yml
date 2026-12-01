@@ -1,0 +1,125 @@
+name: CI & Windows Build
+
+on:
+  push:
+    branches: ["main"]
+  pull_request:
+    branches: ["main"]
+  workflow_dispatch:
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test-relay-go:
+    name: Relay (Go 1.23 vet, build & Docker)
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: relay
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Go 1.23
+        uses: actions/setup-go@v5
+        with:
+          go-version: "1.23"
+
+      - name: Tidy, vet & build Go relay
+        run: |
+          go mod tidy
+          go vet ./...
+          CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -trimpath -ldflags="-s -w" -o bin/relay-linux-amd64 ./cmd/relay
+
+      - name: Verify Relay Docker image build
+        run: docker build -t unity-blender-mcp-relay:ci .
+
+  test-host-linux:
+    name: Host Engine & Docker Relay E2E (Linux, Python 3.12)
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@v5
+        with:
+          enable-cache: true
+
+      - name: Build local Relay Docker image for E2E test
+        run: docker build -t unity-blender-mcp-relay:local ./relay
+
+      - name: Install Python 3.12 & sync host dependencies
+        working-directory: host
+        run: |
+          uv python install 3.12
+          uv sync --python 3.12 --group dev
+
+      - name: Run full pytest suite (including Docker Relay E2E)
+        working-directory: host
+        run: uv run --python 3.12 pytest -v
+
+  test-and-build-windows:
+    name: Windows Host Test & PyInstaller Build (x64)
+    runs-on: windows-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@v5
+        with:
+          enable-cache: true
+
+      - name: Install Python 3.12 & sync dependencies
+        working-directory: host
+        shell: pwsh
+        run: |
+          uv python install 3.12
+          uv sync --python 3.12 --group dev
+
+      - name: Run Windows pytest suite
+        working-directory: host
+        shell: pwsh
+        run: uv run --python 3.12 pytest -v
+
+      - name: Build Windows executable via build_windows.ps1
+        shell: pwsh
+        run: .\host\scripts\build_windows.ps1
+
+      - name: Smoke-test frozen Unity-Blender-MCP.exe (/healthz)
+        shell: pwsh
+        run: |
+          $exe = Resolve-Path ".\host\dist\Unity-Blender-MCP\Unity-Blender-MCP.exe"
+          $cfg = Join-Path $env:TEMP "ci_smoke_config.toml"
+          if (Test-Path $cfg) { Remove-Item $cfg -Force }
+          $proc = Start-Process -FilePath $exe -ArgumentList "--headless","--port","18777","--config",$cfg -PassThru
+          $ok = $false
+          for ($i = 0; $i -lt 40; $i++) {
+            Start-Sleep -Milliseconds 300
+            try {
+              $resp = Invoke-RestMethod -Uri "http://127.0.0.1:18777/healthz" -TimeoutSec 2
+              if ($resp.ok -eq $true) {
+                Write-Host "Healthz OK: $($resp | ConvertTo-Json -Compress)"
+                $ok = $true
+                break
+              }
+            } catch {}
+          }
+          if (-not $proc.HasExited) { Stop-Process -Id $proc.Id -Force }
+          if (-not $ok) { throw "Unity-Blender-MCP.exe failed /healthz smoke test" }
+
+      - name: Package Windows ZIP artifact
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force -Path .\artifacts | Out-Null
+          Compress-Archive -Path .\host\dist\Unity-Blender-MCP\* -DestinationPath .\artifacts\Unity-Blender-MCP-windows-x64.zip -Force
+
+      - name: Upload Windows build artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: Unity-Blender-MCP-windows-x64
+          path: artifacts/Unity-Blender-MCP-windows-x64.zip
+          retention-days: 14
