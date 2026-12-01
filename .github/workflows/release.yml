@@ -1,4 +1,4 @@
-name: Release (Windows Host + Relay Binaries)
+name: Release (Windows Host + Relay Binaries + GHCR)
 
 on:
   push:
@@ -13,6 +13,7 @@ on:
 
 permissions:
   contents: write
+  packages: write
 
 jobs:
   build-windows-host:
@@ -72,6 +73,7 @@ jobs:
         uses: actions/setup-go@v5
         with:
           go-version: "1.23"
+          cache: false
 
       - name: Cross-compile Relay binaries
         working-directory: relay
@@ -83,7 +85,7 @@ jobs:
             mkdir -p "$STAGE"
             CGO_ENABLED=0 GOOS=linux GOARCH="$ARCH" go build -trimpath -ldflags="-s -w" -o "$STAGE/relay" ./cmd/relay
             cp .env.example Caddyfile docker-compose.yml Dockerfile DEPLOY.md "$STAGE/"
-            cp -r systemd "$STAGE/"
+            cp -r systemd scripts "$STAGE/"
             tar -czf "../release-assets/unity-blender-mcp-relay-linux-${ARCH}.tar.gz" -C "$STAGE" .
           done
 
@@ -93,9 +95,46 @@ jobs:
           name: release-relay
           path: release-assets/*.tar.gz
 
+  publish-ghcr:
+    name: Publish Multi-Arch Relay Image to GHCR
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up QEMU
+        uses: docker/setup-qemu-action@v3
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Log in to GitHub Container Registry
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Compute image tags
+        id: meta
+        run: |
+          RAW_TAG="${{ inputs.tag || github.ref_name }}"
+          CLEAN_VER="${RAW_TAG#v}"
+          IMAGE="ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/unity-blender-mcp-relay"
+          echo "tags=${IMAGE}:latest,${IMAGE}:${RAW_TAG},${IMAGE}:${CLEAN_VER}" >> "$GITHUB_OUTPUT"
+
+      - name: Build and push multi-arch Relay image (amd64 + arm64)
+        uses: docker/build-push-action@v6
+        with:
+          context: ./relay
+          file: ./relay/Dockerfile
+          platforms: linux/amd64,linux/arm64
+          push: true
+          tags: ${{ steps.meta.outputs.tags }}
+
   publish-release:
     name: Publish GitHub Release
-    needs: [build-windows-host, build-relay-linux]
+    needs: [build-windows-host, build-relay-linux, publish-ghcr]
     runs-on: ubuntu-latest
     steps:
       - name: Download all release assets

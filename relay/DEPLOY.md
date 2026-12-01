@@ -1,11 +1,44 @@
 # 自建公网 Go Relay 中继服务器部署指南（`relay/`）
 
-本指南介绍如何在任意具备公网 IP 的 Linux VPS（1 核 512 MB 内存即可稳定运行）上部署 `Unity-Blender-MCP` 的轻量 Go 中继服务器，提供以下两种生产级部署方案：
-
-- **方案一（推荐）**：Docker Compose + Caddy 2 自动申请并续期 Let's Encrypt HTTPS 证书，开箱即用。
-- **方案二**：独立静态 Go 二进制 + `systemd` 守护进程 + 已有 Nginx / Caddy 反向代理。
+本指南介绍如何在任意具备公网 IP 的 Linux VPS（1 核 512 MB 内存即可稳定运行）上部署 `Unity-Blender-MCP` 的轻量 Go 中继服务器。**无需克隆整个仓库，也无需在 VPS 上安装 Go 或 Python**，推荐使用一键命令行脚本直接完成安装与后续运维。
 
 > 反向隧道底层多路复用帧协议与心跳过期机制，请查阅 [docs/protocol.md](../docs/protocol.md)。
+
+---
+
+## 极速一键命令行部署（最推荐）
+
+支持两种模式（自动生成高强度 `RELAY_HOST_TOKEN` 与 `RELAY_CLIENT_TOKEN`、启动后自动探测 `/healthz`，并直接打印可复制到 Windows 宿主端 `config.toml` 的配置段）：
+
+### 模式 1：Docker + Caddy 自动 HTTPS（适合新 VPS，零配置证书）
+
+自动拉取 GitHub Actions 发布的多架构镜像 `ghcr.io/cheese1qaq/unity-blender-mcp-relay:latest`（支持 `amd64` / `arm64`，免本地编译）：
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/cheese1QAQ/Unity-Blender-MCP/main/relay/scripts/deploy.sh \
+  | sudo bash -s -- install --mode docker --domain mcp.example.com
+```
+
+> 若 VPS 上已有 Nginx / Caddy，可追加 `--no-caddy --port 8080`，只启动 `relay` 容器并监听 `127.0.0.1:8080`。
+
+### 模式 2：静态单二进制 + `systemd`（零 Docker 依赖，适合已有 Nginx/Caddy）
+
+自动识别 `amd64` / `arm64`，从 GitHub Releases 下载预编译静态 Go 二进制并校验 `SHA256SUMS.txt`：
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/cheese1QAQ/Unity-Blender-MCP/main/relay/scripts/deploy.sh \
+  | sudo bash -s -- install --mode systemd --listen 127.0.0.1:8080
+```
+
+### 日常一键运维命令（安装后自动注册 `ubmcp-relay`）
+
+```bash
+sudo ubmcp-relay status         # 查看容器 / systemd 运行状态与 /healthz
+sudo ubmcp-relay logs           # 实时跟踪日志
+sudo ubmcp-relay update         # 拉取最新镜像 / 最新 Release 版本平滑升级（保留原 Token）
+sudo ubmcp-relay rotate-tokens  # 一键轮换 Host & Client Token 并重启服务
+sudo ubmcp-relay uninstall      # 彻底卸载服务与配置
+```
 
 ---
 

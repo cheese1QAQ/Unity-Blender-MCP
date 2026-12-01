@@ -1,5 +1,6 @@
 services:
   relay:
+    image: ${RELAY_IMAGE:-ghcr.io/cheese1qaq/unity-blender-mcp-relay:latest}
     build:
       context: .
       dockerfile: Dockerfile

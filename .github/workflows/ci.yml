@@ -13,7 +13,7 @@ concurrency:
 
 jobs:
   test-relay-go:
-    name: Relay (Go 1.23 vet, build & Docker)
+    name: Relay (Go 1.23 vet, build, deploy.sh lint & Docker)
     runs-on: ubuntu-latest
     defaults:
       run:
@@ -22,10 +22,14 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v4
 
+      - name: Validate deploy.sh syntax
+        run: bash -n scripts/deploy.sh
+
       - name: Setup Go 1.23
         uses: actions/setup-go@v5
         with:
           go-version: "1.23"
+          cache: false
 
       - name: Tidy, vet & build Go relay
         run: |

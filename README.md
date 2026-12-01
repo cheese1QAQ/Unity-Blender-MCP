@@ -111,7 +111,8 @@ Unity-Blender-MCP/
 ├── relay/                      # 公网自建 Go 1.23 中继服务器
 │   ├── cmd/relay/main.go
 │   ├── internal/               # config, protocol, ratelimit, tunnel (Hub), httpproxy
-│   ├── Dockerfile              # 多阶段构建超轻量 Alpine 镜像
+│   ├── scripts/deploy.sh       # VPS 一键命令行部署与运维脚本 (注册 ubmcp-relay 命令)
+│   ├── Dockerfile              # 多阶段构建超轻量 Alpine 镜像 (自动发布多架构 GHCR)
 │   ├── docker-compose.yml      # Relay + Caddy 2 自动 HTTPS 一键编排
 │   ├── Caddyfile               # 禁用缓冲 (flush_interval -1) 的 SSE 友好反代配置
 │   ├── .env.example            # 中继端环境变量模板
@@ -213,12 +214,23 @@ token = ""            # 留空使用临时 Quick Tunnel；填入 Token 使用固
 public_url = ""       # 使用 Named Tunnel 时可填写 "https://mcp.example.com/mcp"
 ```
 
-### 方案 B：自建 Go Relay 中继服务器（稳定固定域名 + 边缘限流 + 多机路由）
+### 方案 B：自建 Go Relay 中继服务器（一键命令行部署 + 稳定固定域名 + 多机路由）
 
-适合拥有 Linux VPS（1C512M 即可）、追求稳定低延迟、可自定义速率限制或多台 Windows 工作站接入的场景：
+适合拥有 Linux VPS（1C512M 即可）、追求稳定低延迟、可自定义速率限制或多台 Windows 工作站接入的场景。**VPS 无需 clone 仓库或安装 Go/Python**，一条命令即可完成部署：
 
-1. 按照 [relay/DEPLOY.md](relay/DEPLOY.md) 在公网 Linux 服务器上部署 Go Relay（支持 **Docker Compose + Caddy 自动 HTTPS** 或 **独立二进制 + systemd + Nginx**）。
-2. 在 Windows 宿主端 `config.toml`（或 Dear ImGui **Settings → 内网穿透配置** 中选择 `relay`）配置连接信息：
+```bash
+# 模式 1（推荐）：Docker + Caddy 自动申请 HTTPS（拉取多架构 GHCR 预构建镜像）
+curl -fsSL https://raw.githubusercontent.com/cheese1QAQ/Unity-Blender-MCP/main/relay/scripts/deploy.sh \
+  | sudo bash -s -- install --mode docker --domain mcp.example.com
+
+# 模式 2：零 Docker 静态二进制 + systemd（配合 VPS 已有 Nginx/Caddy）
+curl -fsSL https://raw.githubusercontent.com/cheese1QAQ/Unity-Blender-MCP/main/relay/scripts/deploy.sh \
+  | sudo bash -s -- install --mode systemd --listen 127.0.0.1:8080
+```
+
+脚本会自动生成随机密钥、完成 `/healthz` 验活并直接打印可粘贴的 Windows `config.toml` 配置段；后续可通过 `sudo ubmcp-relay status | logs | update | rotate-tokens | uninstall` 运维（详细步骤与 Nginx 反代示例见 [relay/DEPLOY.md](relay/DEPLOY.md)）。
+
+1. 将脚本输出的 `[tunnel.relay]` 配置填入 Windows 宿主端 `config.toml`（或在 Dear ImGui **Settings → 内网穿透配置** 中选择 `relay`）：
 
 ```toml
 [server]
