@@ -300,3 +300,10 @@ uv run --python 3.12 pytest -v
   1. 在 Windows runner 上编译、冒烟测试并打包 **`Unity-Blender-MCP-windows-x64.zip`**。
   2. 在 Ubuntu runner 上静态交叉编译 Go Relay，生成 **`unity-blender-mcp-relay-linux-amd64.tar.gz`** 与 **`unity-blender-mcp-relay-linux-arm64.tar.gz`**（压缩包内已附带 `relay` 二进制、`.env.example`、`Caddyfile`、`docker-compose.yml`、`Dockerfile`、`systemd/` 服务单元与 `DEPLOY.md`）。
   3. 自动生成校验文件 **`SHA256SUMS.txt`** 并创建带自动变更日志的 GitHub Release。
+
+---
+
+## 开源协议与致谢
+
+- 本项目源代码采用 **[MIT License](LICENSE)** 开源，允许自由使用、修改与商业集成，仅需保留版权与许可声明。
+- 内置中英文像素字体 **Fusion Pixel Font（12px Monospaced）** 来自 [TakWolf/fusion-pixel-font](https://github.com/TakWolf/fusion-pixel-font)，遵循 **SIL Open Font License 1.1（OFL-1.1）**（完整协议文本见 [host/src/unity_blender_mcp/ui/assets/OFL.txt](host/src/unity_blender_mcp/ui/assets/OFL.txt)）。
