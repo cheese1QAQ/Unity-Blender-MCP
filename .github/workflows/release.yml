@@ -59,11 +59,44 @@ jobs:
           New-Item -ItemType Directory -Force -Path .\release-assets | Out-Null
           Compress-Archive -Path .\host\dist\Unity-Blender-MCP\* -DestinationPath .\release-assets\Unity-Blender-MCP-windows-x64.zip -Force
 
+      - name: Upload unsigned Windows artifact (for SignPath origin verification)
+        id: upload-unsigned-windows
+        uses: actions/upload-artifact@v4
+        with:
+          name: unsigned-windows
+          path: release-assets/Unity-Blender-MCP-windows-x64.zip
+          retention-days: 7
+
+      - name: Sign Windows release via SignPath Foundation (when configured)
+        if: ${{ vars.SIGNPATH_ORGANIZATION_ID != '' }}
+        uses: signpath/github-action-submit-signing-request@v3
+        with:
+          api-token: ${{ secrets.SIGNPATH_API_TOKEN }}
+          organization-id: ${{ vars.SIGNPATH_ORGANIZATION_ID }}
+          project-slug: ${{ vars.SIGNPATH_PROJECT_SLUG || 'unity-blender-mcp' }}
+          signing-policy-slug: ${{ vars.SIGNPATH_SIGNING_POLICY_SLUG || 'release-signing' }}
+          github-artifact-id: ${{ steps.upload-unsigned-windows.outputs.artifact-id }}
+          wait-for-completion: true
+          output-artifact-directory: ./signed-windows
+
+      - name: Select final Windows release archive
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force -Path .\final-windows | Out-Null
+          $signed = Get-ChildItem -Path .\signed-windows -Filter *.zip -ErrorAction SilentlyContinue | Select-Object -First 1
+          if ($signed) {
+            Write-Host "Using SignPath-signed archive: $($signed.FullName)"
+            Copy-Item $signed.FullName .\final-windows\Unity-Blender-MCP-windows-x64.zip -Force
+          } else {
+            Write-Host "SignPath not configured yet; using built archive."
+            Copy-Item .\release-assets\Unity-Blender-MCP-windows-x64.zip .\final-windows\Unity-Blender-MCP-windows-x64.zip -Force
+          }
+
       - name: Upload Windows asset
         uses: actions/upload-artifact@v4
         with:
           name: release-windows
-          path: release-assets/Unity-Blender-MCP-windows-x64.zip
+          path: final-windows/Unity-Blender-MCP-windows-x64.zip
 
   build-relay-linux:
     name: Build Go Relay Static Binaries (linux/amd64 & linux/arm64)

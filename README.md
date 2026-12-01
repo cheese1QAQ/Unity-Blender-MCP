@@ -307,3 +307,4 @@ uv run --python 3.12 pytest -v
 
 - 本项目源代码采用 **[MIT License](LICENSE)** 开源，允许自由使用、修改与商业集成，仅需保留版权与许可声明。
 - 内置中英文像素字体 **Fusion Pixel Font（12px Monospaced）** 来自 [TakWolf/fusion-pixel-font](https://github.com/TakWolf/fusion-pixel-font)，遵循 **SIL Open Font License 1.1（OFL-1.1）**（完整协议文本见 [host/src/unity_blender_mcp/ui/assets/OFL.txt](host/src/unity_blender_mcp/ui/assets/OFL.txt)）。
+- **Code Signing Policy & Privacy**：本项目 Windows 正式发行版支持通过 [SignPath Foundation](https://signpath.org/)（[SignPath.io](https://signpath.io/)）进行免费开源代码签名，应用本身零遥测、不收集任何个人数据，详见 [docs/CODE_SIGNING_POLICY.md](docs/CODE_SIGNING_POLICY.md)。
