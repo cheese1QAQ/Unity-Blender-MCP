@@ -15,6 +15,7 @@ from starlette.middleware.base import BaseHTTPMiddleware
 from starlette.requests import Request
 from starlette.responses import JSONResponse, Response
 
+from . import __version__
 from .config import AppConfig, ConfigManager
 from .jobs import JobManager
 from .security import AccessGuard, SecurityError
@@ -77,11 +78,11 @@ class MCPHostEngine:
 
         self.mcp = MCPServer(
             name="Unity-Blender-MCP",
-            version="0.1.0",
+            version=__version__,
             instructions=(
-                "Remote 3D world-building MCP server for Windows Unity Editor & Blender CLI. "
-                "Use virtual roots (@alias/...) for fs_* and image_inspect tools. "
-                "Write screenshots to Unity Temp/ (never Assets/) and inspect them with image_inspect. "
+                "Remote 3D world-building MCP server for Windows Unity Editor & Blender (headless CLI + modern live MCP v2.1 / HTTP bridge). "
+                "Use virtual roots (@alias/...) for fs_*, image_inspect, and blender_live_export tools. "
+                "Write Unity screenshots to Temp/ (never Assets/) or call unity_screenshot directly, and inspect them with image_inspect. "
                 "Use async_job=true for long Blender/Unity tasks and poll job_status/job_logs."
             ),
         )
@@ -692,10 +693,10 @@ class MCPHostEngine:
 
             return await self._run_audited("job_cancel", {"job_id": job_id}, _fn)
 
-        # ==================== Optional Extension: Interactive Blender Live MCP ====================
+        # ==================== Optional Extension: Modern Interactive Blender Live MCP ====================
         @mcp.tool(
             name="blender_live_execute",
-            description="Optional passthrough: execute Python code on a local interactive Blender MCP session.",
+            description="Execute Python (bpy) code on a local interactive Blender MCP session (TCP v1/v2.1 or HTTP MCP).",
         )
         async def tool_blender_live_execute(code: str) -> str:
             async def _fn() -> str:
@@ -706,7 +707,7 @@ class MCPHostEngine:
 
         @mcp.tool(
             name="blender_live_get_scene_info",
-            description="Optional passthrough: query scene info from a local interactive Blender MCP session.",
+            description="Query scene summary (objects, materials, active camera) from an interactive Blender MCP session.",
         )
         async def tool_blender_live_scene_info() -> str:
             async def _fn() -> str:
@@ -716,17 +717,100 @@ class MCPHostEngine:
             return await self._run_audited("blender_live_get_scene_info", {}, _fn)
 
         @mcp.tool(
+            name="blender_live_get_object_info",
+            description="Inspect a specific Blender object's transform, world bounding box, materials, and mesh stats.",
+        )
+        async def tool_blender_live_object_info(name: str) -> str:
+            async def _fn() -> str:
+                res = await self.blender_live.call_tool("get_object_info", {"name": name})
+                return json.dumps(res, ensure_ascii=False)
+
+            return await self._run_audited("blender_live_get_object_info", {"name": name}, _fn)
+
+        @mcp.tool(
+            name="blender_live_api_lookup",
+            description=(
+                "Query live Blender RNA API (`query`, e.g. 'bpy.ops.mesh.primitive_cube_add' or 'ShaderNodeTexSky.sky_type') "
+                "or shader/geometry node socket schema (`node_type`, e.g. 'ShaderNodeMix') from mcp-for-blender v2.1+."
+            ),
+        )
+        async def tool_blender_live_api_lookup(
+            query: str | None = None,
+            node_type: str | None = None,
+            property_overrides: dict[str, Any] | None = None,
+        ) -> str:
+            async def _fn() -> str:
+                res = await self.blender_live.api_lookup(
+                    query=query, node_type=node_type, property_overrides=property_overrides
+                )
+                return json.dumps(res, ensure_ascii=False)
+
+            return await self._run_audited(
+                "blender_live_api_lookup",
+                {"query": query, "node_type": node_type, "property_overrides": property_overrides},
+                _fn,
+            )
+
+        @mcp.tool(
+            name="blender_live_export",
+            description=(
+                "Export the whole scene, selection, or named objects from interactive Blender to a sandbox-verified "
+                "GLB (default, PBR/animations) or FBX file (e.g. '@workspace/exports/prop.glb') for Unity import."
+            ),
+        )
+        async def tool_blender_live_export(
+            filepath: str,
+            format: str = "glb",
+            object_names: list[str] | None = None,
+            selection_only: bool = False,
+            apply_modifiers: bool = True,
+        ) -> str:
+            async def _fn() -> str:
+                sb = self.guard.make_sandbox()
+                res = await self.blender_live.export_to_workspace(
+                    sb,
+                    filepath=filepath,
+                    format=format,
+                    object_names=object_names,
+                    selection_only=selection_only,
+                    apply_modifiers=apply_modifiers,
+                )
+                return json.dumps(res, ensure_ascii=False)
+
+            return await self._run_audited(
+                "blender_live_export",
+                {
+                    "filepath": filepath,
+                    "format": format,
+                    "object_names": object_names,
+                    "selection_only": selection_only,
+                    "apply_modifiers": apply_modifiers,
+                },
+                _fn,
+            )
+
+        @mcp.tool(
             name="blender_live_look",
-            description="Optional passthrough: capture viewport screenshot from a local interactive Blender MCP session and return MCP ImageContent.",
+            description=(
+                "Capture visual inspection from interactive Blender as MCP ImageContent. "
+                "Supports mode='viewport'|'camera'|'angles' (2x2 front/right/top/3-4 contact sheet), "
+                "shading='solid'|'material'|'rendered'|'wireframe'|'xray', optional camera_name and target object list."
+            ),
         )
         async def tool_blender_live_look(
+            mode: str = "viewport",
+            shading: str = "solid",
             camera_name: str | None = None,
-            shading: str = "SOLID",
+            target: list[str] | None = None,
             max_size: int = 1280,
         ) -> list[TextContent | ImageContent]:
             async def _fn() -> list[TextContent | ImageContent]:
                 meta, b64, mime = await self.blender_live.capture_viewport_image(
-                    max_size=max_size, camera_name=camera_name, shading=shading
+                    max_size=max_size,
+                    camera_name=camera_name,
+                    shading=shading,
+                    mode=mode,
+                    target=target,
                 )
                 blocks: list[TextContent | ImageContent] = [
                     TextContent(type="text", text=json.dumps(meta, ensure_ascii=False))
@@ -737,7 +821,53 @@ class MCPHostEngine:
 
             return await self._run_audited(
                 "blender_live_look",
-                {"camera_name": camera_name, "shading": shading, "max_size": max_size},
+                {
+                    "mode": mode,
+                    "shading": shading,
+                    "camera_name": camera_name,
+                    "target": target,
+                    "max_size": max_size,
+                },
+                _fn,
+            )
+
+        @mcp.tool(
+            name="blender_live_list_tools",
+            description=(
+                "Discover available tools/capabilities on the connected interactive Blender MCP backend "
+                "(works with both mcp-for-blender v2.1 TCP addon and HTTP Streamable MCP bridges like blender-mcp-bridge)."
+            ),
+        )
+        async def tool_blender_live_list_tools() -> str:
+            async def _fn() -> str:
+                res = await self.blender_live.list_tools()
+                return json.dumps(res, ensure_ascii=False)
+
+            return await self._run_audited("blender_live_list_tools", {}, _fn)
+
+        @mcp.tool(
+            name="blender_live_call",
+            description=(
+                "Generic passthrough: invoke any tool/command supported by the connected Blender MCP backend "
+                "(e.g. PolyHaven/Sketchfab search, list_scene_items, or any of blender-mcp-bridge's 98 HTTP tools)."
+            ),
+        )
+        async def tool_blender_live_call(
+            tool_name: str,
+            arguments: dict[str, Any] | None = None,
+        ) -> list[TextContent | ImageContent]:
+            async def _fn() -> list[TextContent | ImageContent]:
+                raw, b64, mime = await self.blender_live.call_generic(tool_name, arguments or {})
+                blocks: list[TextContent | ImageContent] = [
+                    TextContent(type="text", text=json.dumps(raw, ensure_ascii=False))
+                ]
+                if b64 and mime:
+                    blocks.append(ImageContent(type="image", data=b64, mime_type=mime))
+                return blocks
+
+            return await self._run_audited(
+                "blender_live_call",
+                {"tool_name": tool_name, "arguments": arguments},
                 _fn,
             )
 

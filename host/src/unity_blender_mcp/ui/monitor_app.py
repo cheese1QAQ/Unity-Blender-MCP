@@ -1016,7 +1016,7 @@ class MonitorApp:
             )
             imgui.separator()
             _, self._draft.blender_live.enabled = imgui.checkbox(
-                "启用实时 Blender MCP 插件透传 (默认 tcp://127.0.0.1:9876)",
+                "启用实时 Blender MCP（支持 mcp-for-blender v2.1 TCP:9876 或 HTTP MCP）",
                 self._draft.blender_live.enabled,
             )
             if self._draft.blender_live.enabled:

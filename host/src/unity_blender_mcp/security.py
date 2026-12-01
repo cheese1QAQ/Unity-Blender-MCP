@@ -219,6 +219,8 @@ MUTATING_TOOLS: frozenset[str] = frozenset(
         "unity_run_pipeline",
         "job_cancel",
         "blender_live_execute",
+        "blender_live_export",
+        "blender_live_call",
     }
 )
 

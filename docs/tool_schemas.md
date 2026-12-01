@@ -343,15 +343,22 @@
 
 ---
 
-### 可选扩展：交互式 Blender Live MCP 透传（3 个可选工具）
+### 可选扩展：现代交互式 Blender Live MCP 透传（8 个工具）
 
-默认关闭。仅当你在 `config.toml`（或 Dear ImGui Settings）中配置 `[blender_live] enabled = true` 并指向运行中的本地交互式 Blender MCP（默认 `http://127.0.0.1:9876/mcp`）时生效；未启用时调用会返回 `PermissionError`。
+默认在 `[blender_live] enabled = true` 时启用，支持双协议自动识别：
+- **原生 TCP Socket**（默认 `tcp://127.0.0.1:9876`）：深度对接 **`ahujasid/mcp-for-blender` v2.1+**（兼容旧版 v1），与 `CoplayDev/unity-mcp` 内置 `blender_bridge` 共用端口。
+- **通用 HTTP Streamable MCP**（例如 `seehiong/blender-mcp-bridge` 的 `http://127.0.0.1:8008/mcp/` 或 `dcc-mcp-blender`）：自动列举与透传全部上游工具及内联图片。
 
 | 工具名 | 写操作 / Read-Only 拦截 | 参数（含默认值） | 说明 |
 |---|---|---|---|
-| `blender_live_execute` | **是（受 Read-Only 拦截）** | `code: str` | 透传 `execute_blender_code` 到本地交互式 Blender 会话执行 Python 代码 |
-| `blender_live_get_scene_info` | 否（只读） | *(无参数)* | 透传 `get_scene_info` 查询交互式 Blender 当前场景对象与层级信息 |
-| `blender_live_look` | 否（只读） | `camera_name: str \| None = None`, `shading: str = "SOLID"` | 透传 `look` 捕获交互式 Blender 视口预览图 |
+| `blender_live_list_tools` | 否（只读） | *(无参数)* | 探测上游能力（TCP 返回 `get_addon_info` 版本与能力表；HTTP 返回完整 `tools/list`） |
+| `blender_live_get_scene_info` | 否（只读） | *(无参数)* | 查询交互式 Blender 当前场景对象、材质与相机概览 |
+| `blender_live_get_object_info` | 否（只读） | `name: str` | 查询指定对象的变换、世界包围盒（AABB）、材质与网格统计 |
+| `blender_live_api_lookup` | 否（只读） | `query: str \| None = None`, `node_type: str \| None = None`, `property_overrides: dict \| None = None` | 实时查询当前 Blender 的 `bpy` RNA API 或 Shader/Geometry 节点插槽定义（防跨版本 API 幻觉） |
+| `blender_live_look` | 否（只读） | `mode: str = "viewport"`, `shading: str = "solid"`, `camera_name: str \| None = None`, `target: list[str] \| None = None`, `max_size: int = 1280` | 捕获视口（`viewport`）、相机（`camera`）或 2×2 多视角拼图（`angles`），支持 `solid`/`material`/`rendered`/`wireframe`/`xray`，直接返回 MCP `ImageContent` |
+| `blender_live_execute` | **是（受 Read-Only 拦截）** | `code: str` | 在本地交互式 Blender 会话中执行 `bpy` Python 代码 |
+| `blender_live_export` | **是（受 Read-Only 拦截）** | `filepath: str`, `format: str = "glb"`, `object_names: list[str] \| None = None`, `selection_only: bool = False`, `apply_modifiers: bool = True` | 经路径沙箱校验后直接导出 `.glb` / `.fbx` 到工作区（如 `@project/Assets/Models/prop.glb`）供 Unity 导入 |
+| `blender_live_call` | **是（受 Read-Only 拦截）** | `tool_name: str`, `arguments: dict \| None = None` | 通用透传调用任意上游 TCP 指令或 HTTP MCP 工具（如 `blender-mcp-bridge` 的 98 个强类型工具），自动提取返回的 `ImageContent` |
 
 ---
 
